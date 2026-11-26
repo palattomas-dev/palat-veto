@@ -4419,25 +4419,34 @@ function parseTipsportText(raw) {
   const L = _stripMd(raw).split(/\r?\n/).map(x => x.replace(/\t/g, ' ').trim()).filter(Boolean);
   const dec = (x) => /^\d{1,3}\.\d{2}$/.test(x || '') ? parseFloat(x) : null;
   const glued = (x) => { const m = String(x || '').match(/^(\d{1,3}\.\d{2})(\d{1,3}\.\d{2})$/); return m ? [parseFloat(m[1]), parseFloat(m[2])] : null; };
-  const hi = L.findIndex(l => /\|\s*\d{1,2}:\d{2}/.test(l) && /lep\S*\s+z\s+\d/i.test(l));
-  if (hi < 0 || L.length < hi + 3) return null;
-  const hm = L[hi].match(/^(.*?)\|\s*(\d{1,2}):(\d{2})(.*?)lep\S*\s+z\s+(\d)/i);
-  if (!hm) return null;
-  const out = { a: L[hi + 1], b: L[hi + 2], time: `${_pad2(+hm[2])}:${hm[3]}`, date: null, league: hm[4].trim(), fmt: 'BO' + hm[5], win: null, ou: null, exact: null, teamOU: {} };
-  const day = hm[1].trim().toLowerCase(), now = new Date(), iso = (d) => `${d.getFullYear()}-${_pad2(d.getMonth() + 1)}-${_pad2(d.getDate())}`;
+  // Header layouts: (old) "Dnes | 19:00 League lepšie z 3 máp" + 2 team lines; (new) "League lepšie z 3 máp", team A,
+  // "Zajtra | 7:00", team B. Everything up to "Hlavné príležitosti" is the header.
+  const hi = L.findIndex(l => /lep\S*\s+z\s+\d\s*m/i.test(l));
+  if (hi < 0) return null;
+  const bm = L[hi].match(/^(.*?)lep\S*\s+z\s+(\d)/i);
+  const timeRe = /(dnes|dnešok|zajtra|zítra|\d{1,2}\.\s?\d{1,2}\.\s?\d{4})\s*\|\s*(\d{1,2}):(\d{2})/i;
+  let end = L.findIndex((l, i) => i > hi && /^hlavn/i.test(l));
+  if (end < 0) end = Math.min(L.length, hi + 8);
+  let tm = L[hi].match(timeRe); const names = [];
+  for (let i = hi + 1; i < end; i++) { const t = L[i].match(timeRe); if (t) { if (!tm) tm = t; } else names.push(L[i]); }
+  if (!bm || !tm || names.length < 2) return null;
+  const out = { a: names[0], b: names[1], time: `${_pad2(+tm[2])}:${tm[3]}`, date: null, league: bm[1].replace(timeRe, '').trim(), fmt: 'BO' + bm[2], win: null, ou: null, exact: null, teamOU: {} };
+  const day = tm[1].toLowerCase(), now = new Date(), iso = (d) => `${d.getFullYear()}-${_pad2(d.getMonth() + 1)}-${_pad2(d.getDate())}`;
   let dm;
   if (/^dnes|^dnešok/.test(day)) out.date = iso(now);
   else if (/^zajtra|^zítra/.test(day)) { const d = new Date(now); d.setDate(d.getDate() + 1); out.date = iso(d); }
   else if ((dm = day.match(/(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})/))) out.date = `${dm[3]}-${_pad2(+dm[2])}-${_pad2(+dm[1])}`;
   const A = out.a, B = out.b;
   // match winner: standalone "A / odds / B / odds" (first occurrence), cross-checked with the glued "old+new" pair in the header block
-  for (let i = hi + 3; i + 3 < L.length; i++) {
+  for (let i = hi + 1; i + 3 < L.length; i++) {
     if (L[i] === A && dec(L[i + 1]) && L[i + 2] === B && dec(L[i + 3])) { out.win = { a: dec(L[i + 1]), b: dec(L[i + 3]) }; break; }
   }
   let ga = null, gb = null;
-  for (let i = hi + 3; i + 1 < L.length && i < hi + 40; i++) {
-    if (L[i] === A && glued(L[i + 1]) && !ga) ga = glued(L[i + 1])[1];
-    if (L[i] === B && glued(L[i + 1]) && !gb) gb = glued(L[i + 1])[1];
+  // header block shows "old+new" either glued (2.032.11) or as two lines (3.56 / 4.08): the second one is current
+  const curOf = (i) => { const g = glued(L[i]); if (g) return g[1]; return (dec(L[i]) && dec(L[i + 1])) ? dec(L[i + 1]) : null; };
+  for (let i = hi + 1; i + 1 < L.length && i < hi + 40; i++) {
+    if (L[i] === A && !ga && curOf(i + 1)) ga = curOf(i + 1);
+    if (L[i] === B && !gb && curOf(i + 1)) gb = curOf(i + 1);
   }
   if (!out.win && ga && gb) out.win = { a: ga, b: gb };
   out.winCheck = (out.win && ga && gb) ? (Math.abs(out.win.a - ga) < 0.005 && Math.abs(out.win.b - gb) < 0.005) : null;
