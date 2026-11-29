@@ -1157,10 +1157,10 @@ Team B
         <span class="v3-sec-badge" id="table-count"></span>
         <button class="v3-export-btn" onclick="exportHistory()" data-i18n="hist-export-btn">📤 Export pro AI</button>
         <button class="v3-export-btn" onclick="exportHistoryAsDB()" id="btn-export-db">💾 Export jako .db (SQLite)</button>
-        <button class="v3-export-btn" onclick="document.getElementById('legacy-file').click()" id="btn-import-legacy" data-i18n="btn-import-legacy">📥 Import zálohy / starého reportu</button>
+        <button class="v3-export-btn" onclick="document.getElementById('legacy-file').click()" id="btn-import-legacy" data-i18n="btn-import-legacy">📥 Import zálohy / veta / reportu</button>
         <button class="v3-export-btn" onclick="backfillSnapshots()" id="btn-backfill" data-i18n="btn-backfill">🧊 Dopočítat snapshoty</button>
         <button class="v3-export-btn" onclick="riToggle()" id="btn-import-results" data-i18n="btn-import-results">📥 Hromadný import výsledků</button>
-        <input type="file" id="legacy-file" accept=".json,application/json" multiple style="display:none" onchange="importLegacyReports(this.files)">
+        <input type="file" id="legacy-file" accept=".json,.csv,.txt,application/json,text/csv,text/plain" multiple style="display:none" onchange="importLegacyReports(this.files)">
         <button class="v3-del-btn" onclick="histClearAll()" data-i18n="hist-clear-all">🗑 Smazat vše</button>
       </div>
     </div>
@@ -1342,7 +1342,7 @@ const TRANSLATIONS = {
     'th-match':       'Zápas',
     'th-pred':        'Predikce',
     'th-actual':      'Realita',
-    'btn-import-legacy': '📥 Import zálohy / starého reportu',
+    'btn-import-legacy': '📥 Import zálohy / veta / reportu',
     'btn-backfill':   '🧊 Dopočítat snapshoty',
     'th-conf':        'Model / Jistota',
     'th-status':      'Veto status',
@@ -1483,7 +1483,7 @@ const TRANSLATIONS = {
     'th-match':       'Match',
     'th-pred':        'Predicted Veto',
     'th-actual':      'Actual Result',
-    'btn-import-legacy': '📥 Import backup / old report',
+    'btn-import-legacy': '📥 Import backup / veto CSV / report',
     'btn-backfill':   '🧊 Backfill snapshots',
     'th-conf':        'Model / Conf',
     'th-status':      'Veto status',
@@ -6644,6 +6644,81 @@ function mergeLegacyReports(reports, history, legacyOnly) {
   return { stats, legacyOnly: only2 };
 }
 
+// v4.1: import of actual vetoes + results from a semicolon CSV (columns tool_id;zapas;matchStart;hltv_match_id;winner;score;
+// skutecne_veto(1-7);...;map1_skut;map2_skut;decider_skut;...). Rows are joined to history by tool_id (= entry id) and the
+// team names must agree. Additive: an existing winner / score / map is never overwritten (a difference is reported as a conflict).
+// The full actual veto sequence is kept in entry.actualVeto (separate from entry.actual, which only stores maps and result).
+function parseVetoSteps(str) {
+  return String(str || '').split('>').map(x => x.trim()).filter(Boolean).map(x => {
+    const w = x.split(/\s+/);
+    if (w.length < 2) return null;
+    const action = w[0].toUpperCase();
+    if (action === 'LEFT') return { a: 'LEFT', t: null, m: w.slice(1).join(' ') };
+    return { a: action, t: w.slice(1, -1).join(' '), m: w[w.length - 1] };
+  }).filter(Boolean);
+}
+function importVetoCsvRows(text, history) {
+  const lines = String(text || '').split(/\r?\n/).filter(l => l.trim());
+  const head = (lines.shift() || '').split(';').map(x => x.trim());
+  const ix = (n) => head.indexOf(n);
+  const col = { id: ix('tool_id'), match: ix('zapas'), start: ix('matchStart'), hltv: ix('hltv_match_id'), win: ix('winner'), score: ix('score'),
+    veto: ix('skutecne_veto(1-7)'), m1: ix('map1_skut'), m2: ix('map2_skut'), dec: ix('decider_skut') };
+  if (col.id < 0 || col.match < 0 || col.win < 0 || col.score < 0) throw new Error('missing columns (tool_id, zapas, winner, score)');
+  const byId = new Map(history.map(e => [String(e.id), e]));
+  const st = { rows: lines.length, matched: 0, resultSet: 0, vetoStored: 0, mapsFilled: 0, notFound: 0, nameMismatch: 0, invalid: 0, conflicts: [] };
+  lines.forEach(line => {
+    const c = line.split(';').map(x => x.trim());
+    const e = byId.get(String(c[col.id]));
+    if (!e) { st.notFound++; return; }
+    const parts = String(c[col.match]).split(/\s+vs\s+/i);
+    if (parts.length !== 2) { st.invalid++; return; }
+    const A = normTeamLoose(parts[0]), B = normTeamLoose(parts[1]), t1 = normTeamLoose(e.team1), t2 = normTeamLoose(e.team2);
+    const eq = (x, y) => x && y && (x === y || x.includes(y) || y.includes(x));
+    const flip = !(eq(A, t1) && eq(B, t2)) && eq(A, t2) && eq(B, t1);
+    if (!flip && !(eq(A, t1) && eq(B, t2))) { st.nameMismatch++; return; }
+    const sm = String(c[col.score]).match(/^(\d+)\s*-\s*(\d+)$/);
+    const fmt = (e.format || e.prediction?.format || 'BO3').toUpperCase();
+    st.matched++;
+    // 1) full actual veto sequence + HLTV id
+    const steps = parseVetoSteps(c[col.veto]);
+    if (steps.length) { e.actualVeto = { steps, hltvId: c[col.hltv] || null, source: 'csv-import' }; st.vetoStored++; }
+    if (c[col.hltv]) e.hltvMatchId = c[col.hltv];
+    // 2) result and maps (fill only)
+    if (!sm) return;
+    let s1 = +sm[1], s2 = +sm[2]; if (flip) [s1, s2] = [s2, s1];
+    const v = validateScore(fmt.toLowerCase().replace('+', ''), s1, s2);
+    if (!v.ok) { st.invalid++; return; }
+    const side = s1 > s2 ? 't1' : 't2';
+    const hadWinner = !!resultSide(e);
+    const csvSide = (c[col.win] === 't1' || c[col.win] === 't2') ? (flip ? (c[col.win] === 't1' ? 't2' : 't1') : c[col.win]) : side;
+    if (csvSide !== side) { st.invalid++; return; }
+    if (hadWinner && resultSide(e) !== side) { st.conflicts.push(`${e.match}: ${_lang === 'en' ? 'stored winner differs' : 'uložený vítěz se liší'}`); return; }
+    const prev = e.actual || { format: fmt, winner: '—', map1: null, map2: null, decider: null };
+    e.actual = { ...prev, format: prev.format || fmt };
+    if (!hadWinner) { e.actual.winner = side === 't1' ? e.team1 : e.team2; st.resultSet++; }
+    if (!(e.actual.score && e.actual.score.t1 != null)) e.actual.score = { t1: s1, t2: s2, source: 'csv-import' };
+    const maps = [c[col.m1], c[col.m2], v.wentToDecider ? c[col.dec] : null];   // unplayed LEFT map is not a decider (same as existing data)
+    let mapsChanged = false;
+    ['map1', 'map2', 'decider'].forEach((k, i) => {
+      const val = maps[i];
+      if (!val) return;
+      if (!e.actual[k]) { e.actual[k] = val; st.mapsFilled++; mapsChanged = true; }
+      else if (e.actual[k] !== val) st.conflicts.push(`${e.match}: ${k} ${e.actual[k]} / ${val}`);
+    });
+    const cs = c[col.start];
+    if (cs && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(cs) && !(e.matchStart && /^\d{4}-\d{2}-\d{2}/.test(e.matchStart) && e.matchStartHasTime)) {
+      e.matchStart = cs; e.matchStartHasTime = !/T00:00$/.test(cs);
+    }
+    const mapsBefore = st.mapsFilled;
+    if (!hadWinner || st.mapsFilled !== mapsBefore || mapsChanged) {
+      const oldRes = e.result;
+      finalizeActual(e);
+      if (oldRes && hadWinner) { e.result.recordedAt = oldRes.recordedAt; if (oldRes.source) e.result.source = oldRes.source; }
+      else if (e.result) e.result.source = 'csv-import';
+    }
+  });
+  return st;
+}
 // v4.1: restore from the app's own export (cs2_historie_modelu_*.json, { entries: [...] }).
 // Additive only: entries whose id already exists are left untouched, except that a stored result
 // (actual/result/status) is copied into an existing entry that has none yet.
@@ -6678,7 +6753,9 @@ async function importLegacyReports(fileList) {
   let reports = [];
   for (const f of files) {
     try {
-      const j = JSON.parse(await f.text());
+      const txt = await f.text();
+      if (/^\s*\uFEFF?\s*tool_id\s*;/i.test(txt)) { reports.push({ _kind: 'vetocsv', text: txt, _name: f.name }); continue; }
+      const j = JSON.parse(txt);
       const obj = Array.isArray(j) ? { matches: j } : j;
       if (Array.isArray(obj.entries)) obj._kind = 'backup';
       else if (!Array.isArray(obj.matches)) throw new Error('no "matches" or "entries" array');
@@ -6687,6 +6764,23 @@ async function importLegacyReports(fileList) {
       say(`<span style="color:var(--red)">${_lang === 'en' ? 'Could not read' : 'Nelze přečíst'} ${f.name}: ${e.message}</span>`);
       return;
     }
+  }
+  const csvs = reports.filter(r => r._kind === 'vetocsv');
+  if (csvs.length) {
+    try {
+      const history = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+      const tot = { rows: 0, matched: 0, resultSet: 0, vetoStored: 0, mapsFilled: 0, notFound: 0, nameMismatch: 0, invalid: 0, conflicts: [] };
+      csvs.forEach(r => { const x = importVetoCsvRows(r.text, history); Object.keys(tot).forEach(k => { if (k === 'conflicts') tot[k].push(...x[k]); else tot[k] += x[k]; }); });
+      localStorage.setItem(VETO_HIST_KEY, JSON.stringify(history));
+      const en = _lang === 'en';
+      const bad = (en ? 'not found in history: ' : 'nenalezeno v historii: ') + tot.notFound + (en ? ', team names differ: ' : ', názvy týmů nesedí: ') + tot.nameMismatch + (en ? ', invalid rows: ' : ', neplatné řádky: ') + tot.invalid;
+      say(en
+        ? `Veto CSV: ${tot.rows} rows, ${tot.matched} matched by id. Actual veto stored for ${tot.vetoStored}, results set for ${tot.resultSet}, maps filled: ${tot.mapsFilled}. ${bad}.${tot.conflicts.length ? '<br><span style="color:var(--yellow)">Conflicts (left unchanged): ' + tot.conflicts.slice(0, 8).join('; ') + '</span>' : ''}`
+        : `Veto CSV: ${tot.rows} řádků, ${tot.matched} spárováno podle id. Skutečné veto uloženo u ${tot.vetoStored}, výsledek zapsán u ${tot.resultSet}, doplněno map: ${tot.mapsFilled}. ${bad}.${tot.conflicts.length ? '<br><span style="color:var(--yellow)">Konflikty (beze změny): ' + tot.conflicts.slice(0, 8).join('; ') + '</span>' : ''}`);
+      histRender();
+    } catch (e) { console.error('importVetoCsv', e); say(`<span style="color:var(--red)">${e.message}</span>`); }
+    reports = reports.filter(r => r._kind !== 'vetocsv');
+    if (!reports.length) { const inp1 = document.getElementById('legacy-file'); if (inp1) inp1.value = ''; return; }
   }
   const backups = reports.filter(r => r._kind === 'backup');
   if (backups.length) {
