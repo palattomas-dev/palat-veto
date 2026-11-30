@@ -754,7 +754,7 @@ Team A    Team B
       </div>
     </div>
     <textarea id="mc-handicap-raw" oninput="renderMapCountPreview()"
-      data-ph-cs="Vložte sekci „Handicap data, past 3 months“ ze stránky zápasu na HLTV (obě týmy). Prázdné pole = bez odhadu z historie týmů.
+      data-ph-cs="Vložte ze stránky zápasu na HLTV sekci „Head to head“ (hráči a ratingy) a/nebo „Handicap data, past 3 months“ (oba týmy), klidně obě najednou. Prázdné pole = bez odhadu z historie týmů a lineupu.
 
 ── PŘÍKLAD FORMÁTU (jen ukázka) ──
 
@@ -1293,7 +1293,7 @@ const TRANSLATIONS = {
     'tip-title': 'Tipsport: detail zápasu',
     'tip-hint': 'CELÁ STRÁNKA ZÁPASU Z TIPSPORTU: TÝMY, ČAS, KURZY (VOLITELNÉ)',
     'mc-title': 'Počet map (2 vs 3)',
-    'mc-hint': 'HLTV HANDICAP DATA + KURZY OVER/UNDER 2.5 A PŘESNÉ SKÓRE (VOLITELNÉ)',
+    'mc-hint': 'HLTV HEAD TO HEAD + HANDICAP DATA, KURZY OVER/UNDER 2.5 A PŘESNÉ SKÓRE (VOLITELNÉ)',
     'rtab-veto': 'Veto predikce',
     'ms-start-title': 'Začátek zápasu',
     'ms-start-hint': 'DATUM A ČAS Z HLTV (VOLITELNÉ)',
@@ -1434,7 +1434,7 @@ const TRANSLATIONS = {
     'tip-title': 'Tipsport: match detail',
     'tip-hint': 'WHOLE TIPSPORT MATCH PAGE: TEAMS, START TIME, ODDS (OPTIONAL)',
     'mc-title': 'Number of maps (2 vs 3)',
-    'mc-hint': 'HLTV HANDICAP DATA + OVER/UNDER 2.5 AND CORRECT-SCORE ODDS (OPTIONAL)',
+    'mc-hint': 'HLTV HEAD TO HEAD + HANDICAP DATA, OVER/UNDER 2.5 AND CORRECT-SCORE ODDS (OPTIONAL)',
     'rtab-veto': 'Veto prediction',
     'ms-start-title': 'Match start',
     'ms-start-hint': 'DATE AND TIME FROM HLTV (OPTIONAL)',
@@ -4522,6 +4522,40 @@ function parseTeamTotalPaste() {
   }
   renderMapCountPreview();
 }
+// v4.1: lineup from the HLTV "Head to head" block: per team 5 players with "3 months" and "Event" rating.
+// Stored and displayed; it does NOT enter the number yet (weight 0) until a backtest on collected data fits a weight.
+function parseLineupData(raw) {
+  if (!raw || !raw.trim()) return null;
+  const L = _stripMd(String(raw).replace(/\r/g, '')).split('\n').map(x => x.trim()).filter(Boolean);
+  const hdr = [];
+  L.forEach((l, i) => { if (/^Player\s+3\s*months\s+Event$/i.test(l)) hdr.push(i); });
+  if (hdr.length < 2) return null;
+  const num = (x) => (x === '-' || x == null) ? null : parseFloat(x);
+  const teams = hdr.slice(0, 2).map((h, k) => {
+    const end = k === 0 ? hdr[1] : L.length, players = [];
+    for (let j = h + 1; j < end && players.length < 5; j++) {
+      const m = L[j].match(/^(\d\.\d{2}|-)\s+(\d\.\d{2}|-)$/);
+      if (!m) continue;
+      const q = (L[j - 3] || '').match(/'([^']+)'/);
+      players.push({ nick: q ? q[1] : (L[j - 2] || '?'), r3m: num(m[1]), rEv: num(m[2]) });
+    }
+    return { name: L[h - 1] || null, players };
+  });
+  if (teams.some(t => t.players.length < 5)) return { error: _lang === 'en' ? 'Head to head block found but a team has fewer than 5 players.' : 'Blok Head to head nalezen, ale některý tým má méně než 5 hráčů.' };
+  return { t1: teams[0], t2: teams[1] };
+}
+function lineupAvg(t, key) {
+  const v = t.players.map(p => p[key]).filter(x => x != null);
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+// per-map win probability p that gives a best-of-3 win probability W (W = 3p^2 - 2p^3), and the P(3 maps) = 2p(1-p) it implies
+function mapCloseness(W) {
+  const w = Math.max(W, 1 - W);
+  let lo = 0.5, hi = 1;
+  for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (3 * mid * mid - 2 * mid * mid * mid < w) lo = mid; else hi = mid; }
+  const p = (lo + hi) / 2;
+  return { p, p3: 2 * p * (1 - p) };
+}
 function readMapCountInputs() {
   const hc = parseHandicapData(document.getElementById('mc-handicap-raw')?.value || '');
   const under = mcNum('mc-under'), over = mcNum('mc-over');
@@ -4529,23 +4563,26 @@ function readMapCountInputs() {
   const hasOu = under > 1 && over > 1;
   const hasEx = Object.values(ex).every(v => v > 1);
   const hasHc = !!(hc && !hc.error);
+  const ln = parseLineupData(document.getElementById('mc-handicap-raw')?.value || '');
+  const hasLn = !!(ln && !ln.error);
   const tt = { u1: mcNum('mc-tt1u'), o1: mcNum('mc-tt1o'), u2: mcNum('mc-tt2u'), o2: mcNum('mc-tt2o') };
   const hasTt = (tt.u1 > 1 && tt.o1 > 1) || (tt.u2 > 1 && tt.o2 > 1);
-  if (!hasOu && !hasEx && !hasHc && !hasTt) return null;
+  if (!hasOu && !hasEx && !hasHc && !hasTt && !hasLn) return null;
   return {
     capturedAt: new Date().toISOString(),
     state: document.getElementById('mc-state')?.value === 'live' ? 'live' : 'pre',
     handicap: hasHc ? { t1: hc.t1, t2: hc.t2 } : null,
     ou: hasOu ? { under, over } : null,
     exact: hasEx ? ex : null,
-    teamOU: hasTt ? { ...tt, names: _ttNames.slice() } : null
+    teamOU: hasTt ? { ...tt, names: _ttNames.slice() } : null,
+    lineup: hasLn ? ln : null
   };
 }
 function buildMapCount(inputs, pModel, history, entry) {
   const rd = (x) => (typeof x === 'number' && isFinite(x)) ? Math.round(x * 1e6) / 1e6 : null;
   const base = deciderBaseRate(history);
   const out = { schema: 1, state: inputs?.state || null, model: rd(pModel), baseRate: rd(base.rate), baseN: base.n,
-                shrinkM: MC_SHRINK_M, market: null, exact: null, teams: null, teamOU: null };
+                shrinkM: MC_SHRINK_M, market: null, exact: null, teams: null, teamOU: null, lineup: null, combo: null };
   if (inputs?.ou) {
     const d = mcDevig([inputs.ou.under, inputs.ou.over]);
     if (d) out.market = { under: inputs.ou.under, over: inputs.ou.over, p3: rd(d.p[1]), margin: rd(d.margin) };
@@ -4578,6 +4615,21 @@ function buildMapCount(inputs, pModel, history, entry) {
     const a = side(inputs.handicap.t1), b = side(inputs.handicap.t2);
     out.teams = { t1: a, t2: b, p3: rd((a.shrunk + b.shrunk) / 2) };
   }
+  if (inputs?.lineup && !inputs.lineup.error) {
+    const side = (t) => ({ name: t.name, players: t.players, avg3m: rd(lineupAvg(t, 'r3m')), avgEv: rd(lineupAvg(t, 'rEv')) });
+    const a = side(inputs.lineup.t1), b = side(inputs.lineup.t2);
+    out.lineup = { t1: a, t2: b, diff3m: (a.avg3m != null && b.avg3m != null) ? rd(a.avg3m - b.avg3m) : null,
+                   diffEv: (a.avgEv != null && b.avgEv != null) ? rd(a.avgEv - b.avgEv) : null, weight: 0 };
+  }
+  // Primary estimate: team tendency (HLTV Handicap, shrunk) averaged with the closeness the market sees (winner odds -> 2p(1-p)).
+  // Equal weights are a design assumption, not a fitted value; lineup ratings are stored but have weight 0 until fitted on data.
+  {
+    const mo = entry && entry.marketOdds, d = mo ? mcDevig([mo.medianA, mo.medianB]) : null;
+    const clo = d ? mapCloseness(d.p[0]) : null;
+    const parts = [out.teams ? out.teams.p3 : null, clo ? clo.p3 : null].filter(v => v != null);
+    if (parts.length) out.combo = { p3: rd(parts.reduce((x, y) => x + y, 0) / parts.length), handicap: out.teams ? out.teams.p3 : null,
+      closeness: clo ? rd(clo.p3) : null, wMarket: d ? rd(Math.max(d.p[0], d.p[1])) : null, lineupWeight: 0 };
+  }
   return out;
 }
 function renderMapCountPreview() {
@@ -4598,6 +4650,11 @@ function renderMapCountPreview() {
   const pc = (x) => (x * 100).toFixed(1) + '%';
   if (mc.market) parts.push(`${en ? 'Market O/U' : 'Trh O/U'}: P(${en ? 'map 3' : '3. mapa'}) ${pc(mc.market.p3)} (${en ? 'margin' : 'marže'} ${pc(mc.market.margin)})`);
   if (mc.exact) parts.push(`${en ? 'Correct score' : 'Přesné skóre'}: P(${en ? 'map 3' : '3. mapa'}) ${pc(mc.exact.p3)} (${en ? 'margin' : 'marže'} ${pc(mc.exact.margin)})`);
+  const lnp = readMapCountInputs()?.lineup;
+  if (lnp) {
+    const f = (t) => `${t.name || '?'} 3m ${lineupAvg(t, 'r3m').toFixed(3)}${lineupAvg(t, 'rEv') != null ? ' / event ' + lineupAvg(t, 'rEv').toFixed(3) : ''}`;
+    parts.push((en ? 'Lineup: ' : 'Lineup: ') + f(lnp.t1) + ' · ' + f(lnp.t2));
+  }
   const tt = readMapCountInputs()?.teamOU;
   if (tt) {
     const f = (u, o, n) => (u > 1 && o > 1) ? `${n}: P(${en ? '>=1 map' : '>=1 mapa'}) ${pc(mcDevig([u, o]).p[1])}` : null;
@@ -4613,8 +4670,10 @@ function mapCountCardHTML(entry) {
   const model = s && s.pDecider != null ? s.pDecider : null;
   const base = mc ? { rate: mc.baseRate, n: mc.baseN } : deciderBaseRate(loadHistoryArr());
   const pc = (x) => x == null ? '—' : (x * 100).toFixed(1) + '%';
-  const rows = [];
-  rows.push([en ? 'Veto model (M1, M2)' : 'Model (picky M1, M2)', model, '']);
+  const rows = []; let lineupNote = '';
+  if (mc && mc.combo) rows.push([en ? 'Handicap + market closeness (lineup not in yet)' : 'Handicap + těsnost z kurzů (lineup zatím ne)', mc.combo.p3,
+    `${en ? 'handicap' : 'handicap'} ${pc(mc.combo.handicap)} · ${en ? 'closeness' : 'těsnost'} ${pc(mc.combo.closeness)}${mc.combo.wMarket != null ? ' (' + (en ? 'favourite' : 'favorit') + ' ' + pc(mc.combo.wMarket) + ')' : ''}`]);
+  rows.push([en ? 'Veto model (M1, M2), no demonstrated skill' : 'Model (picky M1, M2), bez prokázané dovednosti', model, '']);
   if (mc && mc.market) rows.push([en ? 'Market Over/Under 2.5' : 'Trh Over/Under 2.5', mc.market.p3, `${en ? 'margin' : 'marže'} ${pc(mc.market.margin)}`]);
   if (mc && mc.exact) rows.push([en ? 'Market correct score' : 'Trh přesné skóre', mc.exact.p3, `${en ? 'margin' : 'marže'} ${pc(mc.exact.margin)}`]);
   if (mc && mc.teams) {
@@ -4622,8 +4681,13 @@ function mapCountCardHTML(entry) {
     rows.push([en ? 'Team history (HLTV Handicap)' : 'Historie týmů (HLTV Handicap)', mc.teams.p3,
       `${a.name || 'T1'} ${pc(a.rate)} (${a.n}) · ${b.name || 'T2'} ${pc(b.rate)} (${b.n}) → ${en ? 'shrunk' : 'zmenšeno'}`]);
   }
+  if (mc && mc.lineup) {
+    const l = mc.lineup, f = (x) => x == null ? '-' : x.toFixed(3), sg = (x) => x == null ? '-' : (x > 0 ? '+' : '') + x.toFixed(3);
+    lineupNote = `${l.t1.name || 'T1'} 3m ${f(l.t1.avg3m)} / ${en ? 'event' : 'event'} ${f(l.t1.avgEv)} · ${l.t2.name || 'T2'} 3m ${f(l.t2.avg3m)} / ${en ? 'event' : 'event'} ${f(l.t2.avgEv)} · ${en ? 'gap' : 'rozdíl'} 3m ${sg(l.diff3m)}, event ${sg(l.diffEv)}`;
+  }
   rows.push([en ? 'Base rate (own history)' : 'Základní frekvence (vlastní historie)', base.rate, base.n >= 30 ? `n=${base.n}` : (en ? 'fallback, <30 matches' : 'výchozí hodnota, <30 zápasů')]);
   const vals = rows.slice(0, rows.length - 1).map(r => r[1]).filter(v => v != null);
+  const lineupHtml = lineupNote ? `<div style="font-family:var(--mono);font-size:10px;color:var(--text2);margin-top:8px">${en ? 'Lineup ratings (stored, not yet in the number)' : 'Ratingy lineupu (uloženo, zatím nevstupují do čísla)'}: ${lineupNote}</div>` : '';
   const spread = vals.length > 1 ? (Math.max(...vals) - Math.min(...vals)) * 100 : null;
   const tr = rows.map(r => `<tr><td style="padding:4px 10px 4px 0">${r[0]}</td><td style="padding:4px 10px;color:var(--yellow);font-weight:700">${pc(r[1])}</td><td style="padding:4px 0;color:var(--text3)">${r[2]}</td></tr>`).join('');
   const hint = mc ? '' : `<div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:6px">${en ? 'Fill in Handicap data and odds before the analysis to add more estimates.' : 'Vyplň Handicap data a kurzy před analýzou a přibudou další odhady.'}</div>`;
@@ -4632,10 +4696,11 @@ function mapCountCardHTML(entry) {
       <div class="odds-card-title" style="margin-bottom:10px">🗺 ${en ? 'Number of maps - P(match goes to map 3)' : 'Počet map - P(zápas jde do 3. mapy)'}${mc && mc.state === 'live' ? ' · LIVE' : ''}</div>
       <table style="font-family:var(--mono);font-size:12px;border-collapse:collapse;width:100%">${tr}</table>
       ${spread != null ? `<div style="font-family:var(--mono);font-size:10px;color:var(--text2);margin-top:8px">${en ? 'Spread between estimates' : 'Rozptyl odhadů'}: ${spread.toFixed(1)} pp</div>` : ''}
+      ${lineupHtml}
       ${hint}
       <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:8px">${en
-        ? 'Informational only: estimates are shown side by side, not mixed. No edge signal until a backtest shows an estimate adds value (see calibration in History).'
-        : 'Pouze informativně: odhady jsou vedle sebe, nejsou míchané. Žádný edge signál, dokud backtest neukáže, že některý odhad přidává hodnotu (viz kalibrace v Historii).'}</div>
+        ? 'Informational only: the first row averages two parts with equal weights (an assumption, not fitted); the other estimates are shown side by side. No edge signal until a backtest shows an estimate adds value (see calibration in History).'
+        : 'Pouze informativně: první řádek je průměr dvou částí se stejnou váhou (předpoklad, ne fitovaná hodnota), ostatní odhady jsou vedle sebe. Žádný edge signál, dokud backtest neukáže, že některý odhad přidává hodnotu (viz kalibrace v Historii).'}</div>
     </div>`;
 }
 
@@ -6359,6 +6424,7 @@ function calibStats(entries) {
     marketOU: mcEst(e => e.snapshot?.mapCount?.market?.p3 ?? null),
     marketExact: mcEst(e => e.snapshot?.mapCount?.exact?.p3 ?? null),
     teamHistory: mcEst(e => e.snapshot?.mapCount?.teams?.p3 ?? null),
+    combo: mcEst(e => e.snapshot?.mapCount?.combo?.p3 ?? null),
     teamZero: (() => {
       // Team-event rows: did the team win >=1 map? Model = 1-(1-a)(1-b) / 1-ab from frozen per-map probabilities.
       const rows = [];
@@ -6465,6 +6531,7 @@ function renderCalibPanel(entries) {
         ${est(en ? 'Brier model / constant' : 'Brier model / konstanta', mcs.model)}
         ${est(en ? 'Brier market O/U / constant' : 'Brier trh O/U / konstanta', mcs.marketOU)}
         ${est(en ? 'Brier correct score / constant' : 'Brier přesné skóre / konstanta', mcs.marketExact)}
+        ${est(en ? 'Brier handicap + closeness / constant' : 'Brier handicap + těsnost / konstanta', mcs.combo)}
         ${est(en ? 'Brier team history / constant' : 'Brier historie týmů / konstanta', mcs.teamHistory)}
       </div>
       ${mcs.teamZero && mcs.teamZero.n ? `<div class="v3-metrics-grid">${card('v3-card-cyan', en ? 'Team wins >=1 map' : 'Tým vyhraje >=1 mapu', pc(mcs.teamZero.rate, 0), 'n=' + mcs.teamZero.n)}${card('v3-card-blue', en ? 'Brier team 0.5: model / market / const' : 'Brier tým 0.5: model / trh / konst.', `${bf(mcs.teamZero.model)} / ${bf(mcs.teamZero.market)} / ${bf(mcs.teamZero.constant)}`, 'n=' + mcs.teamZero.n)}</div>` : ''}
