@@ -5145,7 +5145,14 @@ function mapsModelVsMarketHTML(entry, team1, team2) {
     [`${team1} 2:1`, model.s21, ex ? ex.p[1] : null, mc && mc.exact ? mc.exact.odds.s21 : null],
     [`${team2} 2:0`, model.s02, ex ? ex.p[2] : null, mc && mc.exact ? mc.exact.odds.s02 : null],
     [`${team2} 2:1`, model.s12, ex ? ex.p[3] : null, mc && mc.exact ? mc.exact.odds.s12 : null],
-  ].map(r => `<tr>${td(r[0])}${td(pc(r[1]), 'var(--yellow)')}${td(fo(r[1]))}${td(pc(r[2]))}${td(r[3] == null ? '—' : r[3].toFixed(2))}${td(diff(r[1], r[2]))}</tr>`).join('');
+  ].map((r, i, arr) => {
+    // Highlight the most likely score of each team (rows 0-1 = team 1, rows 2-3 = team 2).
+    const pair = i < 2 ? [arr[0][1], arr[1][1]] : [arr[2][1], arr[3][1]];
+    const hl = r[1] >= Math.max(pair[0], pair[1]);
+    const ex1 = hl ? 'background:rgba(255,200,40,.14);border-top:1px solid var(--yellow);border-bottom:1px solid var(--yellow);' : '';
+    const cell = (t, col, first, last) => `<td style="padding:5px 10px 5px ${first ? '8px' : '0'};${ex1}${hl && first ? 'border-left:1px solid var(--yellow);' : ''}${hl && last ? 'border-right:1px solid var(--yellow);' : ''}${col ? 'color:' + col + ';font-weight:700' : ''}">${t}</td>`;
+    return `<tr>${cell(r[0], null, true)}${cell(pc(r[1]), 'var(--yellow)')}${cell(fo(r[1]))}${cell(pc(r[2]))}${cell(r[3] == null ? '—' : r[3].toFixed(2))}${cell(diff(r[1], r[2]), null, false, true)}</tr>`;
+  }).join('');
   const mk = mc && mc.market ? mc.market : null;
   const uoRows = [
     ['Under 2.5', 1 - D, mk ? 1 - mk.p3 : null, mk ? mk.under : null],
@@ -5278,10 +5285,11 @@ const PROB_I18N = {
     'lbl-m1-pick': 'M1 (pick)', 'lbl-m1-surv': 'M1 (surviving)', 'lbl-m2-pick': 'M2 (pick)',
     'lbl-decider': 'Decider (3. mapa)',
     'dec-p3': 'Šance na 3. mapu',
+    'dec-pick': 'šance, že bude decider',
     'dec-if3': 'Pokud se hraje 3. mapa',
     'dec-weighted': 'Vážený přes možné decidery',
     'dec-nodata': 'bez dat, počítáno neutrálně 50/50',
-    'dec-note': 'Decider se nezapočítává do pravděpodobnosti zápasu. Je to jen doplňková informace: jak si týmy vedou na mapě, která zbyde po vetu.',
+    'dec-note': 'Decider se nezapočítává do pravděpodobnosti zápasu. Zobrazují se mapy s šancí na decider alespoň 30 % (jinak nejpravděpodobnější). Levý sloupec je šance, že mapa bude decider.',
     'note-edge': 'Edge = model probability - vig-removed market probability, in percentage points (pp). Positive edge = model sees value vs market.',
     'frozen-label': 'Zamrazeno při analýze',
     'edited-label': 'ručně upraveno',
@@ -5296,10 +5304,11 @@ const PROB_I18N = {
     'lbl-m1-pick': 'M1 (pick)', 'lbl-m1-surv': 'M1 (surviving)', 'lbl-m2-pick': 'M2 (pick)',
     'lbl-decider': 'Decider (map 3)',
     'dec-p3': 'Chance of a 3rd map',
+    'dec-pick': 'chance to be the decider',
     'dec-if3': 'If map 3 is played',
     'dec-weighted': 'Weighted over possible deciders',
     'dec-nodata': 'no data, treated as neutral 50/50',
-    'dec-note': 'The decider does not enter the match probability. It is extra information: how the teams do on the map that is left after the veto.',
+    'dec-note': 'The decider does not enter the match probability. Maps with at least 30% chance to be the decider are shown (otherwise the most likely one). The left column is the chance that the map is the decider.',
     'note-edge': 'Edge = model probability - vig-removed market probability, in percentage points (pp). Positive edge = model sees value vs market.',
     'frozen-label': 'Frozen at analysis',
     'edited-label': 'manually adjusted',
@@ -6043,33 +6052,48 @@ function probDeciderWin(c) {
   return { p1: cold ? 0.5 : normalizeP(c.t1, c.t2), cold };
 }
 function probDeciderCardHTML(entry, team1, team2) {
-  const dm = entry.prediction && entry.prediction.decider;
-  if (!dm) return '';
-  const conf = entry.mapConf || {}, c = conf[dm] || { t1: 50, t2: 50 };
-  const d = probDeciderWin(conf[dm]);
+  const conf = entry.mapConf || {};
+  const dm0 = entry.prediction && entry.prediction.decider;
+  const md = (entry.snapshot && entry.snapshot.vetoScenarios && entry.snapshot.vetoScenarios.mapDecider) || null;
+  // Cells: every map with >= 30% chance of being the decider (from the veto simulation). If none reaches 30%
+  // (or the entry has no simulation), fall back to the single predicted decider.
+  let cells = md ? Object.entries(md).filter(([m, p]) => p >= 0.30 && conf[m]).sort((x, y) => y[1] - x[1]) : [];
+  if (!cells.length) {
+    if (!dm0) return '';
+    cells = [[dm0, md && md[dm0] != null ? md[dm0] : null]];
+  }
   const pc1 = (x) => (x * 100).toFixed(1) + '%', pc0 = (x) => (x * 100).toFixed(0) + '%';
-  let weighted = '', chips = '';
-  const md = entry.snapshot && entry.snapshot.vetoScenarios && entry.snapshot.vetoScenarios.mapDecider;
-  if (md) {
-    const items = Object.entries(md).filter(([m, p]) => p >= 0.02 && conf[m]).sort((a, b) => b[1] - a[1]);
-    const tot = items.reduce((a, x) => a + x[1], 0);
-    if (items.length > 1 && tot > 0) {
-      const w1 = items.reduce((a, [m, p]) => a + p * probDeciderWin(conf[m]).p1, 0) / tot;
-      chips = items.map(([m, p]) => `<span class="vs-chip">${m} (${pc0(p / tot)} ${_lang === 'en' ? 'chance' : 'šance'}): ${team1} ${pc0(probDeciderWin(conf[m]).p1)}</span>`).join('');
-      weighted = `<div style="margin-top:8px;font-size:11px;font-family:var(--mono);color:var(--text2)">${pt('dec-weighted')}:<br>${team1} ${pc1(w1)} · ${team2} ${pc1(1 - w1)}</div>
-        <div style="margin-top:6px">${chips}</div>`;
+  const cardHTML = ([m, pick]) => {
+    const c = conf[m] || { t1: 50, t2: 50 };
+    const d = probDeciderWin(conf[m]);
+    return `<div class="map-card" style="display:flex;gap:12px;padding:0;overflow:hidden">
+      <div style="min-width:74px;padding:14px 10px;background:rgba(255,200,40,.08);border-right:1px solid var(--brd2);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center">
+        <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--yellow)">${pick == null ? '—' : pc0(pick)}</div>
+        <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:4px">${pt('dec-pick')}</div>
+      </div>
+      <div style="flex:1;padding:14px 14px 14px 0">
+        <div class="map-card-title">${pt('lbl-decider')}</div>
+        <div class="map-card-name">${m}</div>
+        <div class="conf-row"><label>${team1}</label><span style="font-family:var(--mono);font-size:13px;color:var(--text)">${c.t1}</span></div>
+        <div class="conf-row"><label>${team2}</label><span style="font-family:var(--mono);font-size:13px;color:var(--text)">${c.t2}</span></div>
+        <div class="map-prob">${pt('dec-if3')}:<br>P(${team1}) = ${pc1(d.p1)}<br>P(${team2}) = ${pc1(1 - d.p1)}${d.cold ? `<br><span style="color:var(--yellow)">${pt('dec-nodata')}</span>` : ''}</div>
+      </div>
+    </div>`;
+  };
+  let weighted = '';
+  if (cells.length > 1) {
+    const tot = cells.reduce((a, x) => a + (x[1] || 0), 0);
+    if (tot > 0) {
+      const w1 = cells.reduce((a, [m, p]) => a + (p || 0) * probDeciderWin(conf[m]).p1, 0) / tot;
+      weighted = `<div style="font-size:11px;font-family:var(--mono);color:var(--text2);margin-top:8px">${pt('dec-weighted')}: ${team1} ${pc1(w1)} · ${team2} ${pc1(1 - w1)}</div>`;
     }
   }
-  return `<div class="map-card" id="decider-card-${entry.id}">
-      <div class="map-card-title">${pt('lbl-decider')}</div>
-      <div class="map-card-name">${dm}</div>
-      <div class="conf-row"><label>${team1}</label><span style="font-family:var(--mono);font-size:13px;color:var(--text)">${c.t1}</span></div>
-      <div class="conf-row"><label>${team2}</label><span style="font-family:var(--mono);font-size:13px;color:var(--text)">${c.t2}</span></div>
-      <div class="map-prob" id="decprob-${entry.id}">${pt('dec-if3')}:<br>P(${team1}) = ${pc1(d.p1)}<br>P(${team2}) = ${pc1(1 - d.p1)}${d.cold ? `<br><span style="color:var(--yellow)">${pt('dec-nodata')}</span>` : ''}</div>
-      <div style="font-family:var(--mono);font-size:11px;color:var(--text2);margin-top:8px">${pt('dec-p3')}: <b id="decp3-${entry.id}" style="color:var(--yellow)">—</b></div>
-      ${weighted}
-      <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:8px">${pt('dec-note')}</div>
-    </div>`;
+  return `<div id="decider-card-${entry.id}" style="grid-column:1 / -1">
+    <div style="font-family:var(--mono);font-size:11px;color:var(--text2);margin:4px 0 8px">${pt('dec-p3')}: <b id="decp3-${entry.id}" style="color:var(--yellow)">—</b></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px">${cells.map(cardHTML).join('')}</div>
+    ${weighted}
+    <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:8px">${pt('dec-note')}</div>
+  </div>`;
 }
 
 function renderProbPanel(entry) {
