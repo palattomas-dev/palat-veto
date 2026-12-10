@@ -5276,6 +5276,12 @@ const PROB_I18N = {
     'formula-bo3': 'BO3/BO5: P(win) = P(2:0) on M1+M2 / [P1(2:0)+P2(2:0)]. Decider excluded (~19% accuracy - unreliable signal).',
     'lbl-implied': 'Implied P (vig-removed)',
     'lbl-m1-pick': 'M1 (pick)', 'lbl-m1-surv': 'M1 (surviving)', 'lbl-m2-pick': 'M2 (pick)',
+    'lbl-decider': 'Decider (3. mapa)',
+    'dec-p3': 'Šance na 3. mapu',
+    'dec-if3': 'Pokud se hraje 3. mapa',
+    'dec-weighted': 'Vážený přes možné decidery',
+    'dec-nodata': 'bez dat, počítáno neutrálně 50/50',
+    'dec-note': 'Decider se nezapočítává do pravděpodobnosti zápasu. Je to jen doplňková informace: jak si týmy vedou na mapě, která zbyde po vetu.',
     'note-edge': 'Edge = model probability - vig-removed market probability, in percentage points (pp). Positive edge = model sees value vs market.',
     'frozen-label': 'Zamrazeno při analýze',
     'edited-label': 'ručně upraveno',
@@ -5288,6 +5294,12 @@ const PROB_I18N = {
     'formula-bo3': 'BO3/BO5: P(win) = P(2:0) on M1+M2 / [P1(2:0)+P2(2:0)]. Decider excluded (~19% accuracy - unreliable signal).',
     'lbl-implied': 'Implied P (vig-removed)',
     'lbl-m1-pick': 'M1 (pick)', 'lbl-m1-surv': 'M1 (surviving)', 'lbl-m2-pick': 'M2 (pick)',
+    'lbl-decider': 'Decider (map 3)',
+    'dec-p3': 'Chance of a 3rd map',
+    'dec-if3': 'If map 3 is played',
+    'dec-weighted': 'Weighted over possible deciders',
+    'dec-nodata': 'no data, treated as neutral 50/50',
+    'dec-note': 'The decider does not enter the match probability. It is extra information: how the teams do on the map that is left after the veto.',
     'note-edge': 'Edge = model probability - vig-removed market probability, in percentage points (pp). Positive edge = model sees value vs market.',
     'frozen-label': 'Frozen at analysis',
     'edited-label': 'manually adjusted',
@@ -5616,7 +5628,7 @@ function buildDetailHTML(entry, fmt, team1, team2, confOverrides, cached) {
       </button>
     </div>
 
-    <div class="maps-grid">${mapsHTML}</div>
+    <div class="maps-grid">${mapsHTML}${fmt === 'BO3' ? probDeciderCardHTML(entry, team1, team2) : ''}</div>
 
     <div class="panel" style="background:var(--surf2);border-color:var(--brd2);margin-bottom:20px;padding:14px">
       <div class="odds-card-title" style="margin-bottom:12px">📈 ${pt('form-label')}</div>
@@ -5791,6 +5803,9 @@ function probRecalc(id) {
       el.innerHTML = `P(${team1}) = ${pct}%<br>P(${team2}) = ${oppPct}%`;
     }
   });
+
+  const dp3 = document.getElementById(`decp3-${id}`);
+  if (dp3 && p_decider != null) dp3.textContent = fmtPct(p_decider);
 
   // Form slider label
   const formEl = document.getElementById(`form-${id}`);
@@ -6018,6 +6033,43 @@ function probUpdateFrozenNote(entry, state) {
   }
   html += `<br><span style="color:var(--text3)">${pt('frozen-hint')}</span>`;
   el.innerHTML = html;
+}
+
+// Decider card: P(each team wins map 3 | map 3 is played), from the stored per-map confidences.
+// Display only: it never enters calcMatchProb, the frozen snapshot or the calibration.
+function probDeciderWin(c) {
+  if (!c) return { p1: 0.5, cold: true };
+  const cold = c.t1 === 0 || c.t2 === 0;   // a literal 0 means "no data", same convention as calcMatchProb
+  return { p1: cold ? 0.5 : normalizeP(c.t1, c.t2), cold };
+}
+function probDeciderCardHTML(entry, team1, team2) {
+  const dm = entry.prediction && entry.prediction.decider;
+  if (!dm) return '';
+  const conf = entry.mapConf || {}, c = conf[dm] || { t1: 50, t2: 50 };
+  const d = probDeciderWin(conf[dm]);
+  const pc1 = (x) => (x * 100).toFixed(1) + '%', pc0 = (x) => (x * 100).toFixed(0) + '%';
+  let weighted = '', chips = '';
+  const md = entry.snapshot && entry.snapshot.vetoScenarios && entry.snapshot.vetoScenarios.mapDecider;
+  if (md) {
+    const items = Object.entries(md).filter(([m, p]) => p >= 0.02 && conf[m]).sort((a, b) => b[1] - a[1]);
+    const tot = items.reduce((a, x) => a + x[1], 0);
+    if (items.length > 1 && tot > 0) {
+      const w1 = items.reduce((a, [m, p]) => a + p * probDeciderWin(conf[m]).p1, 0) / tot;
+      chips = items.map(([m, p]) => `<span class="vs-chip">${m} (${pc0(p / tot)} ${_lang === 'en' ? 'chance' : 'šance'}): ${team1} ${pc0(probDeciderWin(conf[m]).p1)}</span>`).join('');
+      weighted = `<div style="margin-top:8px;font-size:11px;font-family:var(--mono);color:var(--text2)">${pt('dec-weighted')}:<br>${team1} ${pc1(w1)} · ${team2} ${pc1(1 - w1)}</div>
+        <div style="margin-top:6px">${chips}</div>`;
+    }
+  }
+  return `<div class="map-card" id="decider-card-${entry.id}">
+      <div class="map-card-title">${pt('lbl-decider')}</div>
+      <div class="map-card-name">${dm}</div>
+      <div class="conf-row"><label>${team1}</label><span style="font-family:var(--mono);font-size:13px;color:var(--text)">${c.t1}</span></div>
+      <div class="conf-row"><label>${team2}</label><span style="font-family:var(--mono);font-size:13px;color:var(--text)">${c.t2}</span></div>
+      <div class="map-prob" id="decprob-${entry.id}">${pt('dec-if3')}:<br>P(${team1}) = ${pc1(d.p1)}<br>P(${team2}) = ${pc1(1 - d.p1)}${d.cold ? `<br><span style="color:var(--yellow)">${pt('dec-nodata')}</span>` : ''}</div>
+      <div style="font-family:var(--mono);font-size:11px;color:var(--text2);margin-top:8px">${pt('dec-p3')}: <b id="decp3-${entry.id}" style="color:var(--yellow)">—</b></div>
+      ${weighted}
+      <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:8px">${pt('dec-note')}</div>
+    </div>`;
 }
 
 function renderProbPanel(entry) {
