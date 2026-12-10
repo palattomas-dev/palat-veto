@@ -1556,7 +1556,7 @@ function setLang(lang) {
     if (window._lastRenderArgs) {
       // The veto reasons are text baked at simulation time, so rebuild them in the new language.
       const a = window._lastRenderArgs;
-      try { if (a.matrix && a.veto && a.veto.format) { const v2 = simulateVeto(a.matrix, a.t1name, a.t2name, a.veto.format); v2.format = a.veto.format; a.veto = v2; } }
+      try { if (a.matrix && a.veto && a.veto.format) { const v2 = simulateVeto(a.matrix, a.t1name, a.t2name, a.veto.format, a.firstSide || 't1'); v2.format = a.veto.format; a.veto = v2; } }
       catch (reErr) { console.warn('[CS2 Engine] veto reasons re-render failed:', reErr); }
       renderAll(a);
     }
@@ -2802,7 +2802,7 @@ function runFullAnalysis(skipSave = false) {
   const analyzeFormat = document.querySelector('input[name="analyze-format"]:checked')?.value ?? 'BO3';
   let veto;
   try {
-    veto = simulateVeto(matrix, t1name, t2name, analyzeFormat);
+    veto = simulateVeto(matrix, t1name, t2name, analyzeFormat, vetoFirstSideFromData(marketOdds, rankingAdjust).side);
     veto.format = analyzeFormat;
   } catch (e) {
     console.error('[CS2 Engine] simulateVeto failed:', e);
@@ -2815,7 +2815,7 @@ function runFullAnalysis(skipSave = false) {
 
   // Step 6: Render results
   try {
-    renderAll({ matrix, t1name, t2name, vetoData, h2hData, h2hEntries, veto, h2hT1Rec, h2hT2Rec, missingLog, h2hFormSuggest, analyticsData, analyticsFormSuggest, rankingAdjust });
+    renderAll({ matrix, t1name, t2name, vetoData, h2hData, h2hEntries, veto, h2hT1Rec, h2hT2Rec, missingLog, h2hFormSuggest, analyticsData, analyticsFormSuggest, rankingAdjust, firstSide: vetoFirstSideFromData(marketOdds, rankingAdjust).side });
   } catch (e) {
     console.error('[CS2 Engine] renderAll failed:', e);
     errEl.textContent = _lang === 'en' ? '⚠ Render error.' : '⚠ Chyba při vykreslení.';
@@ -2974,7 +2974,26 @@ function pickDecider(maps, matrix) {
  * 20% currently gives it credit for. Neither is scheduled — flagging both
  * for whenever there's enough data to motivate a considered change.
  */
-function simulateVeto(matrix, t1name, t2name, format = 'BO3') {
+// Who starts the veto. Backtest on 168 live-frozen matches (Dec 2026): the weaker team (worse ranking / longer odds)
+// acted first in about 70% of matches, team 1 (first listed) only in 33%. So the underdog is assumed to start.
+// Odds are the primary signal, world ranking the fallback, team 1 the last resort.
+function vetoFirstSideFromData(marketOdds, rankingAdjust) {
+  const a = parseFloat(marketOdds && marketOdds.medianA), b = parseFloat(marketOdds && marketOdds.medianB);
+  if (isFinite(a) && isFinite(b) && a > 0 && b > 0 && a !== b) return { side: a > b ? 't1' : 't2', basis: 'odds' };
+  const r = rankingAdjust && rankingAdjust.reason;
+  if (r && typeof r.rankA === 'number' && typeof r.rankB === 'number' && r.rankA !== r.rankB) return { side: r.rankA > r.rankB ? 't1' : 't2', basis: 'ranking' };
+  return { side: 't1', basis: 'default' };
+}
+// firstSide = 't1' | 't2': the team that bans and picks first. For 't2' the same algorithm runs with the teams mirrored.
+function simulateVeto(matrix, t1name, t2name, format = 'BO3', firstSide = 't1') {
+  if (firstSide === 't2' && String(format).toUpperCase() !== 'BO1') {
+    const sw = {};
+    Object.keys(matrix).forEach(m => { sw[m] = { t1: matrix[m].t2, t2: matrix[m].t1 }; });
+    return simulateVetoCore(sw, t2name, t1name, format);
+  }
+  return simulateVetoCore(matrix, t1name, t2name, format);
+}
+function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
   const used   = new Set();
   const maps   = Object.keys(matrix);
   const rem    = () => maps.filter(m => !used.has(m));
@@ -3183,8 +3202,8 @@ function mapEmoji(map) {
   return ({Dust2:'🏜️',Mirage:'🕌',Inferno:'🔥',Nuke:'☢️',Ancient:'🏛️',Anubis:'⚱️',Vertigo:'🏗️',Overpass:'🌉',Cache:'📦',Train:'🚂'})[map] ?? '🗺️';
 }
 
-function renderAll({ matrix, t1name, t2name, vetoData, h2hData, h2hEntries, veto, h2hT1Rec, h2hT2Rec, missingLog, h2hFormSuggest, analyticsData, analyticsFormSuggest, rankingAdjust }) {
-  window._lastRenderArgs = { matrix, t1name, t2name, vetoData, h2hData, h2hEntries, veto, h2hT1Rec, h2hT2Rec, missingLog, h2hFormSuggest, analyticsData, analyticsFormSuggest, rankingAdjust };
+function renderAll({ matrix, t1name, t2name, vetoData, h2hData, h2hEntries, veto, h2hT1Rec, h2hT2Rec, missingLog, h2hFormSuggest, analyticsData, analyticsFormSuggest, rankingAdjust, firstSide }) {
+  window._lastRenderArgs = { firstSide, matrix, t1name, t2name, vetoData, h2hData, h2hEntries, veto, h2hT1Rec, h2hT2Rec, missingLog, h2hFormSuggest, analyticsData, analyticsFormSuggest, rankingAdjust };
   const totalH2H = h2hData
     ? (_lang==='en'
         ? `${fmtWins(h2hData.teamAWins)}–${fmtWins(h2hData.teamBWins)} H2H record`
@@ -5010,7 +5029,7 @@ function mulberry32(a) {
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
   };
 }
-function simulateVetoScenarios(matrix, t1name, t2name, runs = VETO_MC_RUNS) {
+function simulateVetoScenarios(matrix, t1name, t2name, runs = VETO_MC_RUNS, firstSide = null) {
   const maps = Object.keys(matrix || {});
   if (maps.length < 5) return null;
   const seedStr = t1name + '|' + t2name + '|' + maps.map(m => {
@@ -5031,7 +5050,8 @@ function simulateVetoScenarios(matrix, t1name, t2name, runs = VETO_MC_RUNS) {
   const full = new Map(), pairs = new Map(), pickC = {}, decC = {};
   let ok = 0;
   for (let r = 0; r < runs; r++) {
-    const swap = rnd() < 0.5;
+    // the favoured order (underdog first) happens in ~70% of simulations, the other order in ~30%; unknown order stays 50/50
+    const swap = firstSide ? (rnd() < (firstSide === 't2' ? 0.7 : 0.3)) : (rnd() < 0.5);
     const pm = {};
     maps.forEach(m => { pm[m] = swap ? { t1: jitter(matrix[m].t2), t2: jitter(matrix[m].t1) } : { t1: jitter(matrix[m].t1), t2: jitter(matrix[m].t2) }; });
     let steps;
@@ -5107,6 +5127,7 @@ function renderVetoScenarios(entry) {
   const pairTxt = (vs.pairs && vs.pairs[0]) ? `${vs.pairs[0].picks.join(' + ')} ${pc(vs.pairs[0].p)}` : '—';
   el.innerHTML = `
     <div class="odds-card-title" style="margin:0 0 10px">🎲 ${en ? 'Veto scenarios' : 'Scénáře veta'} · ${vs.runs}× ${en ? 'simulation' : 'simulací'}</div>
+    ${entry.vetoFirst && entry.vetoFirst.basis !== 'default' ? `<div class="vs-note" style="margin:-4px 0 10px">${en ? 'Veto starts with' : 'Veto začíná'}: <b>${entry.vetoFirst.side === 't1' ? t1 : t2}</b> (${en ? 'underdog by' : 'outsider podle'} ${entry.vetoFirst.basis === 'odds' ? (en ? 'odds' : 'kurzů') : (en ? 'ranking' : 'rankingu')}, ${en ? 'about 70% of matches' : 'asi 70 % zápasů'})</div>` : ''}
     <div class="vs-grid">${cards}</div>
     <div class="vs-note">${en ? 'The 3 scenarios together cover' : 'Tyto 3 scénáře dohromady pokrývají'} ${pc(top3)} ${en ? 'of all simulations; the rest is spread over many rarer scenarios.' : 'všech simulací, zbytek je rozprostřen mezi mnoho vzácnějších scénářů.'}</div>
     <div class="vs-line" style="margin:0 0 6px"><b>${en ? 'Most likely pick pair (order ignored)' : 'Nejpravděpodobnější dvojice picků (bez pořadí)'}:</b> ${pairTxt}</div>
@@ -6181,7 +6202,11 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
           // alone can't be inverted back to (wins, played), so without this
           // field that kind of analysis is permanently unavailable for any
           // match analyzed before this was added.
-          t1Played: data.t1?.played ?? null, t2Played: data.t2?.played ?? null
+          t1Played: data.t1?.played ?? null, t2Played: data.t2?.played ?? null,
+          // Full matrix inputs (smoothed WR, pick rate, ban rate) so veto weights can be backtested later.
+          t1Wr: data.t1?.wr ?? null, t2Wr: data.t2?.wr ?? null,
+          t1Fp: data.t1?.fp ?? null, t2Fp: data.t2?.fp ?? null,
+          t1Fb: data.t1?.fb ?? null, t2Fb: data.t2?.fb ?? null
         };
       }
     }
@@ -6220,6 +6245,7 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       marketOdds: marketOdds ?? null,
       lineupFlags: (lineupFlags.t1 || lineupFlags.t2) ? lineupFlags : null,
       prediction: { ...prediction, steps },
+      vetoFirst: isBO1 ? null : vetoFirstSideFromData(marketOdds, rankingAdjust),
       reasons:   reasons || [],
       actual:    null,
       status:    'PENDING',
@@ -6241,7 +6267,7 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
     // v4.1: veto scenarios (Monte Carlo), frozen with the snapshot. BO3 only.
     try {
       if (analysis.snapshot && format === 'BO3' && matrix) {
-        const vsc = simulateVetoScenarios(matrix, team1Name, team2Name);
+        const vsc = simulateVetoScenarios(matrix, team1Name, team2Name, undefined, vetoFirstSideFromData(marketOdds, rankingAdjust).side);
         if (vsc) analysis.snapshot.vetoScenarios = vsc;
       }
     } catch (vsErr) { console.warn('[CS2 Engine] veto scenarios failed:', vsErr); }
@@ -8125,6 +8151,36 @@ Object.assign(window, {
   importLegacyReports, backfillSnapshots, renderMapCountPreview, showResTab,
   matchStartHint, parseMatchStartInput, riToggle, riPreview, riApply, riSel, riModeChange, riCheckAll,
 });
+// One-time migration (idempotent, marked by entry.vetoFirst): older predictions assumed team 1 acts first. When the underdog
+// (odds, else ranking) is team 2, the veto order is mirrored: M1 and M2 swap and the step pairs are reordered. A backup of the
+// untouched history is kept under vetoHistory_backup_pre_order.
+function migrateVetoOrder() {
+  const raw = localStorage.getItem(VETO_HIST_KEY);
+  if (!raw) return null;
+  const h = JSON.parse(raw);
+  const st = { total: h.length, swapped: 0, kept: 0, unknown: 0, skipped: 0 };
+  let changed = false;
+  h.forEach(e => {
+    if (!e || e.vetoFirst || !e.prediction || (e.format || e.prediction.format || 'BO3').toUpperCase() !== 'BO3') { st.skipped++; return; }
+    const vf = vetoFirstSideFromData(e.marketOdds, e.rankingAdjust);
+    if (vf.basis === 'default') { e.vetoFirst = { side: 't1', basis: 'default', migrated: true }; st.unknown++; changed = true; return; }
+    e.vetoFirst = { side: vf.side, basis: vf.basis, migrated: true };
+    changed = true;
+    if (vf.side === 't1') { st.kept++; return; }
+    const p = e.prediction;
+    [p.map1, p.map2] = [p.map2, p.map1];
+    if (Array.isArray(p.steps) && p.steps.length >= 6) {
+      const sw = (i, j) => { const t = p.steps[i]; p.steps[i] = p.steps[j]; p.steps[j] = t; };
+      sw(0, 1); sw(2, 3); sw(4, 5);
+    }
+    st.swapped++;
+  });
+  if (changed) {
+    if (!localStorage.getItem('vetoHistory_backup_pre_order')) localStorage.setItem('vetoHistory_backup_pre_order', raw);
+    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h));
+  }
+  return st;
+}
 (function() {
   // Each init step has its own try/catch so one failure (e.g. a History
   // render error on odd stored data) can never block the sample match.
@@ -8133,6 +8189,7 @@ Object.assign(window, {
     document.getElementById('tab-history').style.display     = 'none';
     showTab('analyze');
   } catch(e) { console.error('init tabs', e); }
+  try { window._vetoOrderMigration = migrateVetoOrder(); } catch(e) { console.error('init veto order', e); }
   try { backfillResultsStored(); } catch(e) { console.error('init results', e); }
   try { histRender(); } catch(e) { console.error('init history', e); }
   // Auto-load the sample match for anyone who hasn't dismissed it on this
