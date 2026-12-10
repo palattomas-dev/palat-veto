@@ -3241,19 +3241,6 @@ function renderAll({ matrix, t1name, t2name, vetoData, h2hData, h2hEntries, veto
       );
     }
 
-    // Cache-specific warning — map returned to pool July 7 2026 after 7 years
-    const cacheData = matrix['Cache'];
-    if (cacheData) {
-      const cacheT1 = cacheData.t1?.played ?? 0;
-      const cacheT2 = cacheData.t2?.played ?? 0;
-      if (cacheT1 < 5 || cacheT2 < 5) {
-        warnings.unshift(_lang === 'en'
-          ? `📦 CACHE - NO HISTORICAL DATA. Cache returned to the pool on July 7, 2026 after 7 years. Win rates are Laplace-smoothed defaults (50%). Treat all Cache-related predictions as unreliable until sufficient match data accumulates.`
-          : `📦 CACHE - ŽÁDNÁ HISTORICKÁ DATA. Cache se vrátila do poolu 7. 7. 2026 po 7 letech. Win rates jsou Laplace smoothing výchozí hodnoty (50%). Všechny predikce spojené s Cache jsou nespolehlivé, dokud se nenasbírá dostatek dat.`
-        );
-      }
-    }
-
     // Lineup/roster integrity warning — from pasted HLTV Analytics Summary.
     // Flag is team-level, so any map entry carries the same lineupFlag object;
     // just read it off the first available map.
@@ -5586,10 +5573,6 @@ function buildDetailHTML(entry, fmt, team1, team2, confOverrides, cached) {
 
   const formulaNote = fmt === 'BO1' ? pt('formula-bo1') : pt('formula-bo3');
 
-  const mapsInPlay = Object.keys(confOverrides);
-  const cacheWarning = mapsInPlay.includes('Cache')
-    ? `<br><span style="color:var(--yellow)">📦 Cache - no historical data yet. Win rates are Laplace defaults (50%). Treat this prediction as unreliable.</span>`
-    : '';
 
   // Cold-start guard warning — same isColdStart check as calcMatchProb: a
   // literal 0 confidence on either side of a predicted M1/M2 map means "no
@@ -5756,7 +5739,7 @@ function buildDetailHTML(entry, fmt, team1, team2, confOverrides, cached) {
       </div>`;
     })() : ''}
 
-    <div class="note">${formulaNote}<br>${pt('note-edge')}${cacheWarning}${coldStartWarning}</div>
+    <div class="note">${formulaNote}<br>${pt('note-edge')}${coldStartWarning}</div>
     </div>
     <div data-sub="maps">
     ${mapsModelVsMarketHTML(entry, team1, team2)}
