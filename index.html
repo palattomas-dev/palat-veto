@@ -2873,6 +2873,22 @@ function pickLowest(maps, matrix, team, opp) {
   }, maps[0]);
 }
 
+// ── v4.2 veto logic "B" (BO3) ──────────────────────────────────────────
+// Backtest on 168 live-frozen matches (Dec 2026, real HLTV vetoes): teams ban their OWN weakest / least played map
+// in both ban rounds (first round 79%, second round 60% vs 44% for "opponent's strongest map"), and pick by own
+// strength + how much they play the map. Score = confidence + 2 x maps played (played = HLTV sample on that map).
+// Results vs old logic: decider 17% -> 29%, at least one pick right 71% -> 78%, stable in both halves of the data.
+const VETO_B_PLAYED_W = 2, VETO_B_BAN2_OPP_W = 0.5;
+function vetoBStrength(d) { return (d?.conf ?? 0) + VETO_B_PLAYED_W * (d?.played ?? 0); }
+function vetoBArgmax(maps, f) { return maps.reduce((b, m) => f(m) > f(b) ? m : b, maps[0]); }
+function vetoBBan1(maps, matrix, team) { return vetoBArgmax(maps, m => -vetoBStrength(matrix[m]?.[team])); }
+function vetoBPick(maps, matrix, team, opp) {
+  return vetoBArgmax(maps, m => (matrix[m]?.[team]?.conf ?? 0) - (matrix[m]?.[opp]?.conf ?? 0) + VETO_B_PLAYED_W * (matrix[m]?.[team]?.played ?? 0));
+}
+function vetoBBan2(maps, matrix, team, opp) {
+  return vetoBArgmax(maps, m => -vetoBStrength(matrix[m]?.[team]) + VETO_B_BAN2_OPP_W * (matrix[m]?.[opp]?.conf ?? 0));
+}
+
 /**
  * pickHighestDelta — returns the map where `team` has the greatest positive advantage.
  * Delta = Score(team) − Score(opponent). Used for profit picks.
@@ -3040,12 +3056,12 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
   }
 
   // Step 1a — Team 1 auto-ban (own weakness, opponent-aware tie-break)
-  const ban1 = pickLowest(rem(), matrix, 't1', 't2');
+  const ban1 = isBO5 ? pickLowest(rem(), matrix, 't1', 't2') : vetoBBan1(rem(), matrix, 't1');
   steps.push(step('BAN', ban1, t1name, 'perma'));
   reasons.push(buildReason('BAN', ban1, 't1', matrix[ban1]?.t1, matrix[ban1]?.t2, t1name, t2name));
 
   // Step 1b — Team 2 auto-ban
-  const ban2 = pickLowest(rem(), matrix, 't2', 't1');
+  const ban2 = isBO5 ? pickLowest(rem(), matrix, 't2', 't1') : vetoBBan1(rem(), matrix, 't2');
   steps.push(step('BAN', ban2, t2name, 'perma'));
   reasons.push(buildReason('BAN', ban2, 't2', matrix[ban2]?.t2, matrix[ban2]?.t1, t2name, t1name));
 
@@ -3067,7 +3083,7 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
     }
   } else {
     // BO3: 2 delta picks, 2 counter-bans, decider
-    const pick1    = pickHighestDelta(rem(), matrix, 't1', 't2');
+    const pick1    = vetoBPick(rem(), matrix, 't1', 't2');
     const pick1type = matrix[pick1]?.t1?.sig === 'punish' ? 'punish' : 'comfort';
     steps.push(step(pick1type === 'punish' ? 'PUNISH' : 'PICK', pick1, t1name, pick1type));
     reasons.push(buildReason(pick1type === 'punish' ? 'PUNISH' : 'PICK', pick1, 't1', matrix[pick1]?.t1, matrix[pick1]?.t2, t1name, t2name));
@@ -3081,33 +3097,33 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
     // way, and M2 gets a second candidate: whichever team does NOT win the
     // shared map falls back to their own next-best pick. Zero behavior
     // change when favorites don't collide (the common case).
-    const t2TrueFavorite = pickHighestDelta(rem(), matrix, 't2', 't1');
+    const t2TrueFavorite = vetoBPick(rem(), matrix, 't2', 't1');
     const orderCollision = t2TrueFavorite === pick1;
 
     const pick2Cands = rem().filter(m => m !== pick1);
     const pick2pool  = pick2Cands.length ? pick2Cands : rem();
-    const pick2      = pickHighestDelta(pick2pool, matrix, 't2', 't1');
+    const pick2      = vetoBPick(pick2pool, matrix, 't2', 't1');
     const pick2type  = matrix[pick2]?.t2?.sig === 'punish' ? 'punish' : 'comfort';
 
     let pick2Alt = null;
     if (orderCollision) {
       // If T2 had gone first instead and claimed the shared favorite (pick1),
       // T1 would have been the one bumped to its own next-best map.
-      pick2Alt = pickHighestDelta(pick2Cands.length ? pick2Cands : rem(), matrix, 't1', 't2');
+      pick2Alt = vetoBPick(pick2Cands.length ? pick2Cands : rem(), matrix, 't1', 't2');
     }
 
     steps.push({ ...step(pick2type === 'punish' ? 'PUNISH' : 'PICK', pick2, t2name, pick2type), alt: pick2Alt });
     reasons.push(buildReason(pick2type === 'punish' ? 'PUNISH' : 'PICK', pick2, 't2', matrix[pick2]?.t2, matrix[pick2]?.t1, t2name, t1name));
 
     if (rem().length > 1) {
-      const ban3 = pickHighestOpp(rem(), matrix, 't2', 't1');
+      const ban3 = vetoBBan2(rem(), matrix, 't1', 't2');
       steps.push(step('BAN', ban3, t1name, 'counter'));
-      reasons.push(buildReason('BAN', ban3, 't1_counter', matrix[ban3]?.t2, matrix[ban3]?.t1, t1name, t2name));
+      reasons.push(buildReason('BAN', ban3, 'self2', matrix[ban3]?.t1, matrix[ban3]?.t2, t1name, t2name));
     }
     if (rem().length > 1) {
-      const ban4 = pickHighestOpp(rem(), matrix, 't1', 't2');
+      const ban4 = vetoBBan2(rem(), matrix, 't2', 't1');
       steps.push(step('BAN', ban4, t2name, 'counter'));
-      reasons.push(buildReason('BAN', ban4, 't2_counter', matrix[ban4]?.t1, matrix[ban4]?.t2, t2name, t1name));
+      reasons.push(buildReason('BAN', ban4, 'self2', matrix[ban4]?.t2, matrix[ban4]?.t1, t2name, t1name));
     }
   }
 
@@ -3153,6 +3169,12 @@ function buildReason(action, map, role, myData, oppData, myName, oppName) {
     text = _lang === 'en'
       ? `${myName} perma-bans ${map} - ${wrNote} lineup WR${h2hNote}. Confidence: ${fmtConf(myConf)}/100.`
       : `${myName} se vyhýbá ${map} - ${wrNote}${h2hNote}. Confidence: ${fmtConf(myConf)}/100.`;
+  } else if (action === 'BAN' && role === 'self2') {
+    icon = '🛡️';
+    const playedNote = myData?.played != null ? (_lang === 'en' ? `, ${myData.played} maps played` : `, ${myData.played} odehraných map`) : '';
+    text = _lang === 'en'
+      ? `${myName} removes ${map} - its weakest remaining map (conf ${fmtConf(myConf)}/100${playedNote}). ${oppName}: conf ${fmtConf(oppConf)}/100.`
+      : `${myName} banuje ${map} - svou nejslabší zbývající mapu (confidence ${fmtConf(myConf)}/100${playedNote}). ${oppName}: confidence ${fmtConf(oppConf)}/100.`;
   } else if (action === 'BAN' && role === 't1_counter') {
     icon = '🛡️';
     text = _lang === 'en'
@@ -6246,6 +6268,7 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       lineupFlags: (lineupFlags.t1 || lineupFlags.t2) ? lineupFlags : null,
       prediction: { ...prediction, steps },
       vetoFirst: isBO1 ? null : vetoFirstSideFromData(marketOdds, rankingAdjust),
+      vetoLogic: (isBO1 || isBO5) ? 'v4.1' : 'v4.2-B',
       reasons:   reasons || [],
       actual:    null,
       status:    'PENDING',
