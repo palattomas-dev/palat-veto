@@ -1,0 +1,49 @@
+// Cloudflare Worker for palat-veto: serves the static app and a small read-only proxy to the bo3.gg API.
+// The browser cannot call api.bo3.gg directly from this domain (CORS), so the app asks /bo3/... here.
+// Only three fixed, read-only lookups are allowed and responses are cached for an hour to keep traffic low.
+const BASE = 'https://api.bo3.gg/api/v1';
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/bo3/')) return handleBo3(request, url, ctx);
+    return env.ASSETS.fetch(request);
+  }
+};
+
+function json(obj, status = 200) {
+  return new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+async function handleBo3(request, url, ctx) {
+  if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405);
+  const p = url.pathname.slice(5);
+  let target = null, m;
+  if (p === 'search') {
+    const name = (url.searchParams.get('name') || '').trim().slice(0, 60);
+    if (!name) return json({ error: 'missing name' }, 400);
+    target = `${BASE}/filters/teams?page%5Blimit%5D=6&filter%5Bteams.discipline_id%5D%5Beq%5D=1&search_text=${encodeURIComponent(name)}`;
+  } else if ((m = p.match(/^team\/([a-z0-9-]{1,80})\/map_pool$/))) {
+    const from = url.searchParams.get('from') || '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return json({ error: 'bad from date' }, 400);
+    target = `${BASE}/teams/${m[1]}/map_pool?filter%5Bbegin_at_from%5D=${from}`;
+  } else if ((m = p.match(/^team\/([a-z0-9-]{1,80})$/))) {
+    target = `${BASE}/teams/${m[1]}`;
+  } else {
+    return json({ error: 'not found' }, 404);
+  }
+  const cache = caches.default;
+  const key = new Request(target);
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  let up;
+  try {
+    up = await fetch(target, { headers: { 'Accept': 'application/json', 'User-Agent': 'palat-veto personal analytics tool' } });
+  } catch (e) {
+    return json({ error: 'upstream unreachable' }, 502);
+  }
+  const body = await up.text();
+  const res = new Response(body, { status: up.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' } });
+  if (up.ok) ctx.waitUntil(cache.put(key, res.clone()));
+  return res;
+}

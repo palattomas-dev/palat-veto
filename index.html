@@ -473,6 +473,27 @@ position:relative;overflow:hidden;
   <div id="match-start-status" class="vs-note" style="font-size:11px;margin:8px 0 0"></div>
 </div>
 
+<!-- ══ bo3.gg ══ -->
+<div class="ms-start" id="bo3-card">
+  <div class="input-hd">
+    <div class="input-hd-icon">📊</div>
+    <div>
+      <div class="input-hd-title" data-i18n="bo3-title">Doplnit data z bo3.gg</div>
+      <div class="input-hd-hint" data-i18n="bo3-hint">PRO TÝMY, KTERÉ HLTV NEMÁ NEBO MAJÍ MÁLO MAP</div>
+    </div>
+  </div>
+  <div class="ms-start-row">
+    <div style="flex:1;min-width:160px"><label for="bo3-t1" data-i18n="bo3-t1">Tým 1</label><input id="bo3-t1" type="text" placeholder="např. Johnny Speeds" style="width:100%;box-sizing:border-box"></div>
+    <div style="flex:1;min-width:160px"><label for="bo3-t2" data-i18n="bo3-t2">Tým 2</label><input id="bo3-t2" type="text" placeholder="např. Lilmix" style="width:100%;box-sizing:border-box"></div>
+    <div><label for="bo3-months" data-i18n="bo3-period">Období</label><select id="bo3-months"><option value="3">3 měsíce</option><option value="6">6 měsíců</option></select></div>
+  </div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+    <button class="btn-sec" type="button" onclick="bo3Load('fill')" data-i18n="bo3-fill">Doplnit jen tým bez dat</button>
+    <button class="btn-sec" type="button" onclick="bo3Load('replace')" data-i18n="bo3-replace">Nahradit vše daty z bo3.gg</button>
+  </div>
+  <div id="bo3-status" class="vs-note" style="font-size:11px;margin:8px 0 0;white-space:pre-line"></div>
+</div>
+
 <!-- ══ INPUT ══ -->
 <!-- Map Stats — 3 separate blocks -->
 <div class="ms-input-grid">
@@ -1277,6 +1298,8 @@ const TRANSLATIONS = {
     'fp-team-b':      '🔴 Tým B',
     'tab-analyze':    '📊 ANALÝZA',
     'tab-history':    '📜 HISTORIE & ACCURACY',
+    'bo3-title': 'Doplnit data z bo3.gg', 'bo3-hint': 'PRO TÝMY, KTERÉ HLTV NEMÁ NEBO MAJÍ MÁLO MAP', 'bo3-t1': 'Tým 1', 'bo3-t2': 'Tým 2', 'bo3-period': 'Období',
+    'bo3-fill': 'Doplnit jen tým bez dat', 'bo3-replace': 'Nahradit vše daty z bo3.gg',
     'ms-win-title':   'Win % - Lineup Winrate',
     'ms-win-hint':    'MAP STATS · MATCH LINEUP CORE WINRATE',
     'ms-pick-title':  'Pick % - Pick Possibilities',
@@ -1418,6 +1441,8 @@ const TRANSLATIONS = {
     'fp-team-b':      '🔴 Team B',
     'tab-analyze':    '📊 ANALYSIS',
     'tab-history':    '📜 HISTORY & ACCURACY',
+    'bo3-title': 'Fill in data from bo3.gg', 'bo3-hint': 'FOR TEAMS HLTV DOES NOT COVER OR WITH FEW MAPS', 'bo3-t1': 'Team 1', 'bo3-t2': 'Team 2', 'bo3-period': 'Period',
+    'bo3-fill': 'Fill only the team without data', 'bo3-replace': 'Replace all with bo3.gg data',
     'ms-win-title':   'Win % - Lineup Winrate',
     'ms-win-hint':    'MAP STATS · MATCH LINEUP CORE WINRATE',
     'ms-pick-title':  'Pick % - Pick Possibilities',
@@ -6272,6 +6297,8 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       prediction: { ...prediction, steps },
       vetoFirst: isBO1 ? null : vetoFirstSideFromData(marketOdds, rankingAdjust),
       vetoLogic: (isBO1 || isBO5) ? 'v4.1' : 'v4.2-B',
+      // tagged only while the Win % field still holds exactly what bo3Load filled in (a later HLTV paste clears the tag)
+      dataSource: (window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win) ? { t1: window._bo3Source.t1, t2: window._bo3Source.t2, months: window._bo3Source.months, at: window._bo3Source.at } : null,
       reasons:   reasons || [],
       actual:    null,
       status:    'PENDING',
@@ -8177,6 +8204,97 @@ Object.assign(window, {
   importLegacyReports, backfillSnapshots, renderMapCountPreview, showResTab,
   matchStartHint, parseMatchStartInput, riToggle, riPreview, riApply, riSel, riModeChange, riCheckAll,
 });
+
+// ── v4.2: bo3.gg as a second data source (via the Worker proxy at /bo3/...) ─────────────────────
+// bo3.gg covers many lower-tier teams HLTV does not. Its map pool gives maps played/won and pick/ban
+// counts per map; pick % and ban % are estimated from counts (series = max(picks, bans / 2)), so they
+// are less precise than HLTV's "% of possibilities". Win % is team-level, not lineup-core.
+const BO3_POOL = ['Ancient', 'Anubis', 'Cache', 'Dust2', 'Inferno', 'Mirage', 'Nuke'];
+function bo3MapName(s) {
+  const x = String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (x === 'dust2' || x === 'dustii') return 'Dust2';
+  return CS2_MAPS.find(m => m.toLowerCase() === x) || null;
+}
+async function bo3Get(path) {
+  const r = await fetch('/bo3/' + path, { headers: { 'Accept': 'application/json' } });
+  if (!r.ok) throw new Error('bo3 ' + r.status);
+  return r.json();
+}
+async function bo3FindTeam(name) {
+  const j = await bo3Get('search?name=' + encodeURIComponent(name));
+  const arr = j.results || j.data || (Array.isArray(j) ? j : []);
+  if (!arr.length) return null;
+  const n = normTeamLoose(name);
+  return arr.find(t => normTeamLoose(t.name) === n) || arr.find(t => normTeamLoose(t.slug) === n) || arr[0];
+}
+async function bo3TeamStats(name, months) {
+  const team = await bo3FindTeam(name);
+  if (!team) return { name, found: false };
+  const d = new Date(); d.setMonth(d.getMonth() - months);
+  const from = d.toISOString().slice(0, 10);
+  const j = await bo3Get('team/' + team.slug + '/map_pool?from=' + from);
+  const arr = Array.isArray(j) ? j : (j.results || j.data || []);
+  const per = {};
+  arr.forEach(r => { const m = bo3MapName(r.map); if (m) per[m] = { n: r.maps_count || 0, w: r.win_maps_count || 0, p: r.picked_maps || 0, b: r.banned_maps || 0 }; });
+  const sumP = Object.values(per).reduce((a, x) => a + x.p, 0), sumB = Object.values(per).reduce((a, x) => a + x.b, 0);
+  const ser = Math.max(sumP, sumB / 2, 1);
+  const out = {};
+  Object.keys(per).forEach(m => { const x = per[m]; out[m] = { wr: x.n ? Math.round(100 * x.w / x.n) : null, played: x.n, fp: Math.min(100, Math.round(100 * x.p / ser)), fb: Math.min(100, Math.round(100 * x.b / ser)), ser: Math.round(ser) }; });
+  const total = Object.values(per).reduce((a, x) => a + x.n, 0);
+  return { name, found: true, slug: team.slug, bo3Name: team.name, maps: out, total, picksKnown: sumP + sumB > 0 };
+}
+// Builds the three HLTV-format blocks from per-team map objects { wr, played, fp, fb, ser }.
+function bo3BuildBlocks(t1, t2, A, B, maps) {
+  const hd = ['Map stats\nMatch lineup core winrate, past 3 months, min. 3 maps played',
+              'Map stats\nTeam pick % of possibilities to pick a map, past 3 months',
+              'Map stats\nTeam ban % of possibilities to ban a map, past 3 months'];
+  const cell = (x, k) => {
+    x = x || {};
+    if (k === 0) return [x.wr == null || !x.played ? '-' : x.wr + '%', (x.played || 0) + ' maps'];
+    const v = k === 1 ? x.fp : x.fb;
+    return [(v == null ? 0 : v) + '%', (x.ser || 0) + ' possibilities'];
+  };
+  return [0, 1, 2].map(k => hd[k] + '\nWin %Pick %Ban %\n' + t1 + '\n' + t2 + '\n' +
+    maps.map(m => { const a = cell(A[m], k), b = cell(B[m], k); return [a[0], a[1], m, b[0], b[1]].join('\n'); }).join('\n'));
+}
+async function bo3Load(mode) {
+  const st = document.getElementById('bo3-status');
+  const en = _lang === 'en';
+  const say = (t) => { if (st) st.textContent = t; };
+  let hl = null;
+  try { const raw = collectVetoInput(); hl = raw ? parseVetoStats(raw) : null; } catch (e) { hl = null; }
+  let n1 = (document.getElementById('bo3-t1')?.value || '').trim(), n2 = (document.getElementById('bo3-t2')?.value || '').trim();
+  if ((!n1 || !n2) && hl && hl.teams) { n1 = n1 || hl.teams[0]; n2 = n2 || hl.teams[1]; }
+  if (!n1 || !n2 || /^Team [AB]$/.test(n1) || /^Team [AB]$/.test(n2)) { say(en ? 'Enter both team names.' : 'Zadej názvy obou týmů.'); return; }
+  const months = parseInt(document.getElementById('bo3-months')?.value || '3', 10);
+  say(en ? 'Loading from bo3.gg...' : 'Načítám z bo3.gg...');
+  let s1, s2;
+  try { [s1, s2] = await Promise.all([bo3TeamStats(n1, months), bo3TeamStats(n2, months)]); }
+  catch (e) { say((en ? 'bo3.gg is not reachable: ' : 'bo3.gg není dostupné: ') + e.message); return; }
+  const lines = [s1, s2].map(x => x.found
+    ? `${x.name} → bo3.gg „${x.bo3Name}“: ${x.total} ${en ? 'maps' : 'map'} / ${months} ${en ? 'mo' : 'měs.'}${x.picksKnown ? '' : (en ? ', no pick/ban data' : ', bez dat o picích a banech')}`
+    : `${x.name}: ${en ? 'not found on bo3.gg' : 'na bo3.gg nenalezen'}`);
+  const hlMaps = hl && hl.maps ? Object.keys(hl.maps).filter(m => canonMap(m)) : [];
+  const maps = hlMaps.length >= 7 ? hlMaps : BO3_POOL;
+  const fromHl = (side) => { const o = {}; maps.forEach(m => { const d = hl && hl.maps[m] && hl.maps[m][side]; if (d) o[m] = { wr: d.wr, played: d.played || 0, fp: d.fp, fb: d.fb, ser: d.played || 0 }; }); return o; };
+  const hlTotal = (side) => maps.reduce((a, m) => a + ((hl && hl.maps[m] && hl.maps[m][side] && hl.maps[m][side].played) || 0), 0);
+  let A, B, used = { t1: 'hltv', t2: 'hltv' };
+  if (mode === 'replace' || !hl) {
+    A = s1.found ? s1.maps : {}; B = s2.found ? s2.maps : {};
+    used = { t1: s1.found ? 'bo3' : 'none', t2: s2.found ? 'bo3' : 'none' };
+  } else {
+    A = fromHl('t1'); B = fromHl('t2');
+    if (hlTotal('t1') === 0 && s1.found) { A = s1.maps; used.t1 = 'bo3'; }
+    if (hlTotal('t2') === 0 && s2.found) { B = s2.maps; used.t2 = 'bo3'; }
+    if (used.t1 === 'hltv' && used.t2 === 'hltv') { say(lines.join('\n') + '\n' + (en ? 'Both teams already have HLTV data, nothing changed. Use "Replace all" to switch the source.' : 'Oba týmy už mají data z HLTV, nic jsem neměnil. Pro změnu zdroje použij „Nahradit vše“.')); return; }
+  }
+  const t1 = (hl && hl.teams && mode !== 'replace') ? hl.teams[0] : n1, t2 = (hl && hl.teams && mode !== 'replace') ? hl.teams[1] : n2;
+  const b = bo3BuildBlocks(t1, t2, A, B, maps);
+  const set = (id, v) => { const e = document.getElementById(id); if (e) { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); } };
+  set('veto-win-data', b[0]); set('veto-pick-data', b[1]); set('veto-ban-data', b[2]); set('veto-raw-data', '');
+  window._bo3Source = { t1: used.t1, t2: used.t2, months, at: new Date().toISOString(), win: b[0] };
+  say(lines.join('\n') + '\n' + (en ? 'Source used' : 'Použitý zdroj') + `: ${t1} = ${used.t1}, ${t2} = ${used.t2}. ` + (en ? 'Run the analysis now.' : 'Teď spusť analýzu.'));
+}
 // One-time migration (idempotent, marked by entry.vetoFirst): older predictions assumed team 1 acts first. When the underdog
 // (odds, else ranking) is team 2, the veto order is mirrored: M1 and M2 swap and the step pairs are reordered. A backup of the
 // untouched history is kept under vetoHistory_backup_pre_order.
