@@ -26,7 +26,9 @@ async function handleBo3(request, url, ctx) {
   } else if ((m = p.match(/^team\/([a-z0-9-]{1,80})\/map_pool$/))) {
     const from = url.searchParams.get('from') || '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return json({ error: 'bad from date' }, 400);
-    target = `${BASE}/teams/${m[1]}/map_pool?filter%5Bbegin_at_from%5D=${from}`;
+    const to = url.searchParams.get('to') || '';
+    if (to && !/^\d{4}-\d{2}-\d{2}$/.test(to)) return json({ error: 'bad to date' }, 400);
+    target = `${BASE}/teams/${m[1]}/map_pool?filter%5Bbegin_at_from%5D=${from}` + (to ? `&filter%5Bbegin_at_to%5D=${to}` : '');
   } else if ((m = p.match(/^team\/([a-z0-9-]{1,80})$/))) {
     target = `${BASE}/teams/${m[1]}`;
   } else {

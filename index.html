@@ -487,6 +487,7 @@ position:relative;overflow:hidden;
     <div style="flex:1;min-width:160px"><label for="bo3-t2" data-i18n="bo3-t2">Tým 2</label><input id="bo3-t2" type="text" placeholder="např. Lilmix" style="width:100%;box-sizing:border-box"></div>
     <div><label for="bo3-months" data-i18n="bo3-period">Období</label><select id="bo3-months"><option value="3">3 měsíce</option><option value="6">6 měsíců</option></select></div>
   </div>
+  <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-family:var(--mono);font-size:11px;color:var(--text2)"><input type="checkbox" id="bo3-auto" onchange="bo3AutoToggle(this.checked)" checked> <span data-i18n="bo3-auto">Při analýze automaticky přidat starší zápasy z bo3.gg (před 3-6 měsíci)</span></label>
   <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
     <button class="btn-sec" type="button" onclick="bo3Load('fill')" data-i18n="bo3-fill">Doplnit jen tým bez dat</button>
     <button class="btn-sec" type="button" onclick="bo3Load('replace')" data-i18n="bo3-replace">Nahradit vše daty z bo3.gg</button>
@@ -1300,6 +1301,7 @@ const TRANSLATIONS = {
     'tab-history':    '📜 HISTORIE & ACCURACY',
     'bo3-title': 'Doplnit data z bo3.gg', 'bo3-hint': 'PRO TÝMY, KTERÉ HLTV NEMÁ NEBO MAJÍ MÁLO MAP', 'bo3-t1': 'Tým 1', 'bo3-t2': 'Tým 2', 'bo3-period': 'Období',
     'bo3-fill': 'Doplnit jen tým bez dat', 'bo3-replace': 'Nahradit vše daty z bo3.gg',
+    'bo3-auto': 'Při analýze automaticky přidat starší zápasy z bo3.gg (před 3-6 měsíci)',
     'ms-win-title':   'Win % - Lineup Winrate',
     'ms-win-hint':    'MAP STATS · MATCH LINEUP CORE WINRATE',
     'ms-pick-title':  'Pick % - Pick Possibilities',
@@ -1443,6 +1445,7 @@ const TRANSLATIONS = {
     'tab-history':    '📜 HISTORY & ACCURACY',
     'bo3-title': 'Fill in data from bo3.gg', 'bo3-hint': 'FOR TEAMS HLTV DOES NOT COVER OR WITH FEW MAPS', 'bo3-t1': 'Team 1', 'bo3-t2': 'Team 2', 'bo3-period': 'Period',
     'bo3-fill': 'Fill only the team without data', 'bo3-replace': 'Replace all with bo3.gg data',
+    'bo3-auto': 'Automatically add older matches from bo3.gg during the analysis (3-6 months ago)',
     'ms-win-title':   'Win % - Lineup Winrate',
     'ms-win-hint':    'MAP STATS · MATCH LINEUP CORE WINRATE',
     'ms-pick-title':  'Pick % - Pick Possibilities',
@@ -2749,6 +2752,28 @@ function runFullAnalysis(skipSave = false) {
     if (vetoRaw.trim()) vetoData = parseVetoStats(vetoRaw);
   } catch (e) { console.error('[CS2 Engine] Veto parse error:', e); }
 
+  // v4.2: automatic bo3.gg enrichment. Fetch once per input (async), then this function runs again.
+  // Skipped for the demo (skipSave) and when the fields were already filled from bo3.gg by hand.
+  let vetoDataHltv = null;
+  window._bo3Summary = null;
+  const manualBo3 = window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win;
+  if (vetoData && vetoData.teams && !skipSave && !manualBo3 && bo3AutoEnabled()) {
+    const key = bo3EnrichKey(vetoData);
+    if (!window._bo3Enrich || window._bo3Enrich.key !== key) {
+      if (!window._bo3Busy) bo3PrefetchAndRerun(vetoData, key);
+      return;
+    }
+    if (window._bo3Enrich.ok) {
+      vetoDataHltv = JSON.parse(JSON.stringify(vetoData));
+      window._bo3Summary = bo3BlendInto(vetoData, window._bo3Enrich);
+      const en = _lang === 'en', S = window._bo3Summary;
+      const line = (side) => S[side].found ? `${S[side].name}: +${S[side].addedMaps} ${en ? 'older maps' : 'starších map'} (bo3.gg „${S[side].bo3Name}“, HLTV ${S[side].hltvMaps})` : `${S[side].name || side}: ${en ? 'not found on bo3.gg' : 'na bo3.gg nenalezen'}`;
+      bo3Say(`${en ? 'Added from bo3.gg (3-6 months ago, weight' : 'Přidáno z bo3.gg (před 3-6 měsíci, váha'} ${BO3_OLD_WEIGHT}):\n${line('t1')}\n${line('t2')}`);
+    } else {
+      bo3Say((_lang === 'en' ? 'bo3.gg not reachable, analysed with HLTV data only: ' : 'bo3.gg nedostupné, analýza jen z dat HLTV: ') + window._bo3Enrich.err);
+    }
+  }
+
   try {
     const h2hRaw = document.getElementById('h2h-raw-data')?.value ?? '';
     if (h2hRaw.trim()) h2hData = parseH2HData(h2hRaw);
@@ -2822,6 +2847,17 @@ function runFullAnalysis(skipSave = false) {
 
   // Step 4: Build confidence matrix
   const { matrix, missingLog } = buildMatrix(vetoData.maps, h2hT1Rec, h2hT2Rec, t1name, t2name, lineupFlagT1, lineupFlagT2);
+  window._bo3Compare = null;
+  if (vetoDataHltv) {
+    try {
+      const mh = buildMatrix(vetoDataHltv.maps, h2hT1Rec, h2hT2Rec, t1name, t2name, lineupFlagT1, lineupFlagT2).matrix;
+      const fmtH = document.querySelector('input[name="analyze-format"]:checked')?.value ?? 'BO3';
+      const vh = simulateVeto(mh, t1name, t2name, fmtH, vetoFirstSideFromData(marketOdds, rankingAdjust).side);
+      const pk = vh.steps.filter(x => x.action === 'PICK' || x.action === 'PUNISH'), lf = vh.steps.find(x => x.action === 'LEFT');
+      const mc = {}; Object.keys(mh).forEach(m => { mc[m] = { t1: mh[m].t1?.conf ?? null, t2: mh[m].t2?.conf ?? null, t1Played: mh[m].t1?.played ?? null, t2Played: mh[m].t2?.played ?? null }; });
+      window._bo3Compare = { prediction: { map1: fmtH === 'BO1' ? (lf && lf.map) : (pk[0] && pk[0].map), map2: pk[1] ? pk[1].map : null, decider: lf ? lf.map : null }, mapConf: mc };
+    } catch (cmpErr) { console.warn('[CS2 Engine] HLTV-only comparison failed:', cmpErr); }
+  }
 
   // Step 5: Simulate veto
   const analyzeFormat = document.querySelector('input[name="analyze-format"]:checked')?.value ?? 'BO3';
@@ -6298,6 +6334,8 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       vetoFirst: isBO1 ? null : vetoFirstSideFromData(marketOdds, rankingAdjust),
       vetoLogic: (isBO1 || isBO5) ? 'v4.1' : 'v4.2-B',
       // tagged only while the Win % field still holds exactly what bo3Load filled in (a later HLTV paste clears the tag)
+      bo3Auto: window._bo3Summary ? { ...window._bo3Summary, weight: BO3_OLD_WEIGHT, window: '3-6m' } : null,
+      hltvOnly: window._bo3Compare || null,
       dataSource: (window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win) ? { t1: window._bo3Source.t1, t2: window._bo3Source.t2, months: window._bo3Source.months, at: window._bo3Source.at } : null,
       reasons:   reasons || [],
       actual:    null,
@@ -8227,12 +8265,14 @@ async function bo3FindTeam(name) {
   const n = normTeamLoose(name);
   return arr.find(t => normTeamLoose(t.name) === n) || arr.find(t => normTeamLoose(t.slug) === n) || arr[0];
 }
-async function bo3TeamStats(name, months) {
+async function bo3TeamStats(name, months, toMonths = 0) {
   const team = await bo3FindTeam(name);
   if (!team) return { name, found: false };
   const d = new Date(); d.setMonth(d.getMonth() - months);
   const from = d.toISOString().slice(0, 10);
-  const j = await bo3Get('team/' + team.slug + '/map_pool?from=' + from);
+  let toQ = '';
+  if (toMonths > 0) { const t = new Date(); t.setMonth(t.getMonth() - toMonths); toQ = '&to=' + t.toISOString().slice(0, 10); }
+  const j = await bo3Get('team/' + team.slug + '/map_pool?from=' + from + toQ);
   const arr = Array.isArray(j) ? j : (j.results || j.data || []);
   const per = {};
   // The API lists some maps twice ("Ancient" and "de_ancient"), each carrying part of the numbers: merge by taking the max per field.
@@ -8244,7 +8284,7 @@ async function bo3TeamStats(name, months) {
   const sumP = Object.values(per).reduce((a, x) => a + x.p, 0), sumB = Object.values(per).reduce((a, x) => a + x.b, 0);
   const ser = Math.max(sumP, sumB / 2, 1);
   const out = {};
-  Object.keys(per).forEach(m => { const x = per[m]; out[m] = { wr: x.n ? Math.round(100 * x.w / x.n) : null, played: x.n, fp: Math.min(100, Math.round(100 * x.p / ser)), fb: Math.min(100, Math.round(100 * x.b / ser)), ser: Math.round(ser) }; });
+  Object.keys(per).forEach(m => { const x = per[m]; out[m] = { wr: x.n ? Math.round(100 * x.w / x.n) : null, played: x.n, wins: x.w, fp: Math.min(100, Math.round(100 * x.p / ser)), fb: Math.min(100, Math.round(100 * x.b / ser)), ser: Math.round(ser) }; });
   const total = Object.values(per).reduce((a, x) => a + x.n, 0);
   return { name, found: true, slug: team.slug, bo3Name: team.name, maps: out, total, picksKnown: sumP + sumB > 0 };
 }
@@ -8262,6 +8302,60 @@ function bo3BuildBlocks(t1, t2, A, B, maps) {
   return [0, 1, 2].map(k => hd[k] + '\nWin %Pick %Ban %\n' + t1 + '\n' + t2 + '\n' +
     maps.map(m => { const a = cell(A[m], k), b = cell(B[m], k); return [a[0], a[1], m, b[0], b[1]].join('\n'); }).join('\n'));
 }
+// ── v4.2: automatic enrichment during the analysis ──────────────────────────────────────────────
+// HLTV covers the last 3 months (match lineup). bo3.gg adds the same teams' maps from 3 to 6 months ago,
+// a window HLTV does not count, so nothing is counted twice. Those older maps get weight 0.5 (older and not
+// lineup-filtered; an assumption, not a fitted value). Pick/ban % stay from HLTV unless the team has no HLTV
+// maps at all. The HLTV-only prediction is stored next to it (entry.hltvOnly) so both can be evaluated later.
+const BO3_OLD_WEIGHT = 0.5, BO3_FROM_MONTHS = 6, BO3_TO_MONTHS = 3;
+function bo3AutoEnabled() {
+  if (location.protocol === 'file:') return false;   // no proxy when the file is opened locally
+  try { return localStorage.getItem('vp_bo3_auto') !== '0'; } catch (e) { return true; }
+}
+function bo3AutoToggle(on) { try { localStorage.setItem('vp_bo3_auto', on ? '1' : '0'); } catch (e) {} }
+function bo3EnrichKey(vd) {
+  const o1 = (document.getElementById('bo3-t1')?.value || '').trim(), o2 = (document.getElementById('bo3-t2')?.value || '').trim();
+  return [vd.teams && vd.teams[0], vd.teams && vd.teams[1], o1, o2, Object.keys(vd.maps || {}).length].join('|');
+}
+function bo3Say(t) { const st = document.getElementById('bo3-status'); if (st) st.textContent = t; }
+async function bo3PrefetchAndRerun(vd, key) {
+  const en = _lang === 'en';
+  window._bo3Busy = true;
+  bo3Say(en ? 'Fetching older maps from bo3.gg...' : 'Stahuji starší mapy z bo3.gg...');
+  const n1 = (document.getElementById('bo3-t1')?.value || '').trim() || vd.teams[0];
+  const n2 = (document.getElementById('bo3-t2')?.value || '').trim() || vd.teams[1];
+  const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000));
+  try {
+    const [s1, s2] = await Promise.race([Promise.all([bo3TeamStats(n1, BO3_FROM_MONTHS, BO3_TO_MONTHS), bo3TeamStats(n2, BO3_FROM_MONTHS, BO3_TO_MONTHS)]), timeout]);
+    window._bo3Enrich = { key, ok: true, s1, s2 };
+  } catch (e) {
+    window._bo3Enrich = { key, ok: false, err: e.message };
+  }
+  window._bo3Busy = false;
+  try { runFullAnalysis(false); } catch (e) { console.error('[CS2 Engine] rerun after bo3 failed:', e); }
+}
+// Mutates vetoData in place. Returns a short summary per team.
+function bo3BlendInto(vd, E) {
+  const sum = {};
+  [['t1', E.s1], ['t2', E.s2]].forEach(([side, S]) => {
+    if (!S || !S.found) { sum[side] = { found: false, name: S && S.name }; return; }
+    const hlTotal = Object.values(vd.maps).reduce((a, mm) => a + ((mm[side] && mm[side].played) || 0), 0);
+    let added = 0;
+    Object.keys(vd.maps).forEach(m => {
+      const h = vd.maps[m][side]; const b = S.maps[m];
+      if (!h || !b || !b.played) return;
+      const hN = h.played || 0, bN = b.played, bW = b.wins || 0, w = BO3_OLD_WEIGHT;
+      if (h.wr != null && hN > 0) h.wr = 100 * ((h.wr / 100) * hN + w * bW) / (hN + w * bN);
+      else h.wr = 100 * bW / bN;
+      h.played = hN + Math.max(1, Math.round(w * bN));
+      if (hlTotal === 0 && S.picksKnown) { h.fp = b.fp; h.fb = b.fb; }
+      added += bN;
+    });
+    sum[side] = { found: true, name: S.name, bo3Name: S.bo3Name, slug: S.slug, addedMaps: added, hltvMaps: hlTotal };
+  });
+  return sum;
+}
+
 async function bo3Load(mode) {
   const st = document.getElementById('bo3-status');
   const en = _lang === 'en';
@@ -8339,6 +8433,7 @@ function migrateVetoOrder() {
     showTab('analyze');
   } catch(e) { console.error('init tabs', e); }
   try { window._vetoOrderMigration = migrateVetoOrder(); } catch(e) { console.error('init veto order', e); }
+  try { const cb = document.getElementById('bo3-auto'); if (cb) cb.checked = bo3AutoEnabled(); } catch(e) {}
   try { backfillResultsStored(); } catch(e) { console.error('init results', e); }
   try { histRender(); } catch(e) { console.error('init history', e); }
   // Auto-load the sample match for anyone who hasn't dismissed it on this
