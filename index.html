@@ -8211,7 +8211,7 @@ Object.assign(window, {
 // are less precise than HLTV's "% of possibilities". Win % is team-level, not lineup-core.
 const BO3_POOL = ['Ancient', 'Anubis', 'Cache', 'Dust2', 'Inferno', 'Mirage', 'Nuke'];
 function bo3MapName(s) {
-  const x = String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const x = String(s || '').toLowerCase().replace(/^de_/, '').replace(/[^a-z0-9]/g, '');
   if (x === 'dust2' || x === 'dustii') return 'Dust2';
   return CS2_MAPS.find(m => m.toLowerCase() === x) || null;
 }
@@ -8235,7 +8235,12 @@ async function bo3TeamStats(name, months) {
   const j = await bo3Get('team/' + team.slug + '/map_pool?from=' + from);
   const arr = Array.isArray(j) ? j : (j.results || j.data || []);
   const per = {};
-  arr.forEach(r => { const m = bo3MapName(r.map); if (m) per[m] = { n: r.maps_count || 0, w: r.win_maps_count || 0, p: r.picked_maps || 0, b: r.banned_maps || 0 }; });
+  // The API lists some maps twice ("Ancient" and "de_ancient"), each carrying part of the numbers: merge by taking the max per field.
+  arr.forEach(r => {
+    const m = bo3MapName(r.map); if (!m) return;
+    const o = per[m] || { n: 0, w: 0, p: 0, b: 0 };
+    per[m] = { n: Math.max(o.n, r.maps_count || 0), w: Math.max(o.w, r.win_maps_count || 0), p: Math.max(o.p, r.picked_maps || 0), b: Math.max(o.b, r.banned_maps || 0) };
+  });
   const sumP = Object.values(per).reduce((a, x) => a + x.p, 0), sumB = Object.values(per).reduce((a, x) => a + x.b, 0);
   const ser = Math.max(sumP, sumB / 2, 1);
   const out = {};
