@@ -6813,9 +6813,10 @@ function renderCalibPanel(entries) {
         : `Zásah = skutečné první dvě mapy (bez pořadí) odpovídají pickům scénáře; u celých scénářů musí sedět i decider a musel se hrát (n=${vss.nFull}). Náhodný tip by trefil asi 5 % u jedné dvojice (1 z 21) a 14 % u tří dvojic. „Predikováno“ je průměrná pravděpodobnost, kterou model zobrazeným scénářům dal.`}</div>
       <div style="margin-bottom:18px"></div>`;
   }
+  const clvHTML = clvSectionHTML(entries, card, pc);
   if (!c.resolvedWithWinner) {
     el.innerHTML = `<div class="v3-sec-hd"><div class="v3-sec-title">${L.title}</div></div>
-      <div class="v3-card-detail" style="margin:6px 0 18px">${L.empty}</div>` + vsHTML + mcHTML + legacyHTML;
+      <div class="v3-card-detail" style="margin:6px 0 18px">${L.empty}</div>` + clvHTML + vsHTML + mcHTML + legacyHTML;
     return;
   }
   let cards = card('v3-card-cyan', L.resolved, c.resolvedWithWinner, `${L.incal}: ${c.withFrozenSnapshot}`)
@@ -6836,7 +6837,7 @@ function renderCalibPanel(entries) {
     <div class="v3-metrics-grid">${cards}</div>
     ${note ? `<div class="v3-card-detail" style="margin:0 0 6px">${note}</div>` : ''}
     ${extra.map(x => `<div class="v3-card-detail" style="margin:0 0 6px;color:var(--text3)">${x}</div>`).join('')}
-    <div style="margin-bottom:18px"></div>` + vsHTML + mcHTML + legacyHTML;
+    <div style="margin-bottom:18px"></div>` + clvHTML + vsHTML + mcHTML + legacyHTML;
 }
 function modelCellHTML(e) {
   const s = e.snapshot;
@@ -6859,7 +6860,187 @@ function modelCellHTML(e) {
     const mk = s.mapCount && s.mapCount.market ? ` \u00b7 ${_lang === 'en' ? 'mkt' : 'trh'} ${(s.mapCount.market.p3 * 100).toFixed(0)}%` : '';
     m3 = `<div style="font-size:9px;color:var(--text3)">${_lang === 'en' ? 'map 3' : '3. mapa'}: ${(s.pDecider * 100).toFixed(0)}%${mk}${rm}</div>`;
   }
-  return `<div>${name} ${(p * 100).toFixed(0)}%${mark}</div>${val}${m3}`;
+  let cl = '';
+  const cr = clvOf(e);
+  if (cr && cr.clv != null) cl = `<div style="font-size:9px;color:${cr.clv > 0 ? 'var(--green)' : 'var(--red)'}">CLV ${cr.clv > 0 ? '+' : ''}${(cr.clv * 100).toFixed(1)}%</div>`;
+  else if (cr && cr.driftPp != null) cl = `<div style="font-size:9px;color:var(--text3)">${_lang === 'en' ? 'mkt→model' : 'trh→model'} ${cr.driftPp > 0 ? '+' : ''}${cr.driftPp.toFixed(1)}pp</div>`;
+  return `<div>${name} ${(p * 100).toFixed(0)}%${mark}</div>${val}${m3}${cl}`;
+}
+
+// ── v4.3: CLV against Tipsport ─────────────────────────────────────────────────────────────────
+// entry.clv = { side: 'auto'|'t1'|'t2'|'none', taken: {t1,t2,at}, close: {t1,t2,at}, source: 'tipsport' }
+// taken = Tipsport odds when the match was analysed (default: the odds typed into the probability panel),
+// close = last Tipsport pre-match odds (entered by hand just before the start).
+// Bet CLV  = taken odds on the bet side x vig-free closing probability - 1  (did I beat Tipsport's close?)
+// Price    = taken odds / posted closing odds - 1  (raw move of Tipsport's own price, margin included)
+// Drift    = vig-free closing minus vig-free opening probability of the side the model liked, in pp
+//            (did Tipsport move towards the model? counted for every match with a close, bet or not)
+const CLV_MIN_N = 20;
+function clvNum(x) { const v = parseFloat(String(x ?? '').replace(',', '.')); return isFinite(v) && v > 1 ? v : null; }
+function clvTakenDefault(e) {
+  const o = e && e.userInputs && e.userInputs.odds;
+  const t1 = clvNum(o && o.t1), t2 = clvNum(o && o.t2);
+  return (t1 && t2) ? { t1, t2, at: e.userInputs.editedAt || e.snapshot?.capturedAt || null, from: 'panel' } : null;
+}
+function clvBetSide(e) {
+  const sd = e.clv && e.clv.side;
+  if (sd === 'none') return null;
+  if (sd === 't1' || sd === 't2') return sd;
+  return e.snapshot?.valueSide || null;      // auto = the value side the model flagged
+}
+function clvOf(e) {
+  const c = e && e.clv;
+  if (!c || !c.close) return null;
+  const tk = (c.taken && clvNum(c.taken.t1) && clvNum(c.taken.t2)) ? c.taken : clvTakenDefault(e);
+  if (!tk) return null;
+  const k1 = clvNum(tk.t1), k2 = clvNum(tk.t2), c1 = clvNum(c.close.t1), c2 = clvNum(c.close.t2);
+  if (!k1 || !k2 || !c1 || !c2) return null;
+  const fair = (a, b) => (1 / a) / (1 / a + 1 / b);
+  const open1 = fair(k1, k2), close1 = fair(c1, c2);
+  const out = { open1, close1, overroundClose: 1 / c1 + 1 / c2 - 1, probSource: e.snapshot?.probSource || null, tier: e.tier || null };
+  const p1 = e.snapshot && e.snapshot.p1;
+  if (p1 != null) {
+    out.modelSide = p1 >= open1 ? 't1' : 't2';
+    out.edgeOpenPp = (out.modelSide === 't1' ? p1 - open1 : (1 - p1) - (1 - open1)) * 100;
+    out.driftPp = (out.modelSide === 't1' ? close1 - open1 : open1 - close1) * 100;
+  }
+  const side = clvBetSide(e);
+  if (side) {
+    const taken = side === 't1' ? k1 : k2, closeOdds = side === 't1' ? c1 : c2;
+    const pClose = side === 't1' ? close1 : 1 - close1;
+    Object.assign(out, { side, taken, closeOdds, pClose, clv: taken * pClose - 1, priceMove: taken / closeOdds - 1 });
+  }
+  return out;
+}
+function clvStats(entries) {
+  const rows = entries.map(e => ({ e, r: clvOf(e) })).filter(x => x.r);
+  const bets = rows.filter(x => x.r.clv != null);
+  const drift = rows.filter(x => x.r.driftPp != null);
+  const mean = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  const sd = (a) => { if (a.length < 2) return null; const m = mean(a); return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / (a.length - 1)); };
+  const agg = (list) => {
+    const v = list.map(x => x.r.clv);
+    const m = mean(v), s = sd(v);
+    return { n: v.length, mean: m, ci: (s != null && v.length) ? 1.96 * s / Math.sqrt(v.length) : null,
+      beatFair: v.length ? v.filter(x => x > 0).length / v.length : null,
+      beatPosted: list.length ? list.filter(x => x.r.priceMove > 0).length / list.length : null,
+      priceMove: mean(list.map(x => x.r.priceMove)) };
+  };
+  const bucket = (pp) => pp < 5 ? '<5' : pp < 10 ? '5-10' : '10+';
+  const byEdge = {};
+  bets.forEach(x => { if (x.r.edgeOpenPp == null) return; const k = bucket(x.r.edgeOpenPp); (byEdge[k] = byEdge[k] || []).push(x); });
+  const bySource = {};
+  bets.forEach(x => { const k = x.r.probSource || 'model'; (bySource[k] = bySource[k] || []).push(x); });
+  const d = drift.map(x => x.r.driftPp);
+  return {
+    withClose: rows.length,
+    bets: agg(bets),
+    drift: { n: d.length, meanPp: mean(d), ciPp: sd(d) != null ? 1.96 * sd(d) / Math.sqrt(d.length) : null,
+      towardModel: d.length ? d.filter(x => x > 0).length / d.length : null,
+      againstModel: d.length ? d.filter(x => x < 0).length / d.length : null },
+    byEdge: Object.fromEntries(Object.entries(byEdge).map(([k, v]) => [k, agg(v)])),
+    bySource: Object.fromEntries(Object.entries(bySource).map(([k, v]) => [k, agg(v)])),
+    pendingClose: entries.filter(e => e.status === 'PENDING' && !(e.clv && e.clv.close)).length
+  };
+}
+function clvSave(id) {
+  try {
+    const h = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+    const e = h.find(x => x.id === id);
+    if (!e) return;
+    const g = (k) => clvNum(document.getElementById(`clv-${k}-${id}`)?.value);
+    const k1 = g('k1'), k2 = g('k2'), c1 = g('c1'), c2 = g('c2');
+    const side = document.getElementById(`clv-side-${id}`)?.value || 'auto';
+    const msg = document.getElementById(`clv-msg-${id}`);
+    if (!(k1 && k2)) { if (msg) msg.textContent = _lang === 'en' ? 'Enter both taken odds (over 1.00).' : 'Zadej oba kurzy při analýze (nad 1,00).'; return; }
+    const prev = e.clv || {};
+    const sameTaken = prev.taken && clvNum(prev.taken.t1) === k1 && clvNum(prev.taken.t2) === k2;
+    const def = clvTakenDefault(e);
+    const takenAt = sameTaken ? prev.taken.at : (def && def.t1 === k1 && def.t2 === k2 ? def.at : new Date().toISOString());
+    const sameClose = prev.close && clvNum(prev.close.t1) === c1 && clvNum(prev.close.t2) === c2;
+    e.clv = { source: 'tipsport', side,
+      taken: { t1: k1, t2: k2, at: takenAt },
+      close: (c1 && c2) ? { t1: c1, t2: c2, at: sameClose ? prev.close.at : new Date().toISOString() } : null };
+    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h));
+    histRender();
+  } catch (err) { console.error('clvSave error:', err); }
+}
+function clvFormHTML(e) {
+  const en = _lang === 'en';
+  const c = e.clv || {};
+  const tk = c.taken || clvTakenDefault(e) || {};
+  const cl = c.close || {};
+  const t1 = e.team1 || 'T1', t2 = e.team2 || 'T2';
+  const inp = (k, v, ph) => `<input type="number" step="0.01" min="1.01" id="clv-${k}-${e.id}" value="${v ?? ''}" placeholder="${ph}" style="width:100%;background:var(--bg);border:1px solid var(--brd2);border-radius:6px;padding:7px 10px;color:var(--text);font-family:var(--mono);font-size:12px;outline:none">`;
+  const lab = (x) => `<div style="font-family:var(--mono);font-size:9px;color:var(--text3);letter-spacing:2px;margin-bottom:5px">${x}</div>`;
+  const vs = e.snapshot?.valueSide;
+  const autoLbl = vs ? `${en ? 'auto: value side' : 'auto: value strana'} (${vs === 't1' ? t1 : t2})` : (en ? 'auto: no value side' : 'auto: bez value strany');
+  const opt = (v, l) => `<option value="${v}"${(c.side || 'auto') === v ? ' selected' : ''}>${l}</option>`;
+  const r = clvOf(e);
+  let res = '';
+  if (r) {
+    const parts = [];
+    if (r.clv != null) parts.push(`CLV <strong style="color:${r.clv > 0 ? 'var(--green)' : 'var(--red)'}">${r.clv > 0 ? '+' : ''}${(r.clv * 100).toFixed(1)}%</strong> (${r.taken.toFixed(2)} → ${r.closeOdds.toFixed(2)}, ${en ? 'fair close' : 'férový close'} ${(1 / r.pClose).toFixed(2)})`);
+    if (r.driftPp != null) parts.push(`${en ? 'market vs model' : 'trh vůči modelu'} ${r.driftPp > 0 ? '+' : ''}${r.driftPp.toFixed(1)} pp`);
+    res = parts.join(' · ');
+  }
+  return `<div style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--brd)">
+    <div style="font-family:var(--mono);font-size:10px;color:var(--accent);letter-spacing:2px;margin-bottom:8px">CLV · TIPSPORT</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1.4fr auto;gap:10px;align-items:end">
+      <div>${lab((en ? 'Taken ' : 'Při analýze ') + t1)}${inp('k1', tk.t1, '1.85')}</div>
+      <div>${lab((en ? 'Taken ' : 'Při analýze ') + t2)}${inp('k2', tk.t2, '1.95')}</div>
+      <div>${lab((en ? 'Close ' : 'Zavírací ') + t1)}${inp('c1', cl.t1, en ? 'before start' : 'před startem')}</div>
+      <div>${lab((en ? 'Close ' : 'Zavírací ') + t2)}${inp('c2', cl.t2, en ? 'before start' : 'před startem')}</div>
+      <div>${lab(en ? 'Bet side' : 'Strana sázky')}<select id="clv-side-${e.id}" style="width:100%;background:var(--bg);border:1px solid var(--brd2);border-radius:6px;padding:7px 10px;color:var(--text);font-family:var(--mono);font-size:12px;outline:none">
+        ${opt('auto', autoLbl)}${opt('t1', t1)}${opt('t2', t2)}${opt('none', en ? 'no bet (model check only)' : 'nesázel (jen kontrola modelu)')}</select></div>
+      <button onclick="clvSave(${e.id})" style="background:transparent;color:var(--accent);border:1px solid var(--accent);border-radius:6px;padding:8px 14px;font-family:var(--sans);font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">${en ? 'Save CLV' : 'Uložit CLV'}</button>
+    </div>
+    <div id="clv-msg-${e.id}" style="font-family:var(--mono);font-size:10px;color:var(--text2);margin-top:6px">${res || (en
+      ? 'Enter the last Tipsport pre-match odds right before the start. Taken odds default to the odds typed into the probability panel.'
+      : 'Zavírací kurz zadej těsně před startem (poslední prematch kurz Tipsportu). Kurz při analýze se předvyplní z kurzů zadaných v panelu pravděpodobnosti.')}</div>
+  </div>`;
+}
+function clvSectionHTML(entries, card, pc) {
+  const en = _lang === 'en';
+  const st = clvStats(entries);
+  if (!st.withClose) {
+    return `<div class="v3-sec-hd"><div class="v3-sec-title">📈 ${en ? 'CLV against Tipsport' : 'CLV proti Tipsportu'}</div></div>
+      <div class="v3-card-detail" style="margin:6px 0 18px">${en
+        ? 'No closing odds yet. Open a match in history (Fill / Edit), enter Tipsport\'s last pre-match odds and save CLV.'
+        : 'Zatím žádný zavírací kurz. U zápasu v historii otevři Doplnit / Upravit, zadej poslední prematch kurz Tipsportu a ulož CLV.'}</div>`;
+  }
+  const sg = (x, d = 1) => x == null ? '—' : (x > 0 ? '+' : '') + (x * 100).toFixed(d) + '%';
+  const b = st.bets, dr = st.drift;
+  let cards = '';
+  if (b.n) {
+    cards += card('v3-card-cyan', en ? 'Avg CLV (vs fair close)' : 'Prům. CLV (proti férovému close)', sg(b.mean), `n=${b.n}${b.ci != null ? ` · 95% CI ${sg(b.mean - b.ci)} .. ${sg(b.mean + b.ci)}` : ''}`)
+      + card('v3-card-blue', en ? 'Beat the close' : 'Porazil close', pc(b.beatFair, 0), en ? `fair close · posted price ${pc(b.beatPosted, 0)}` : `férový close · vypsaný kurz ${pc(b.beatPosted, 0)}`)
+      + card('v3-card-orange', en ? 'Avg price move' : 'Prům. pohyb kurzu', sg(b.priceMove), en ? 'taken / posted close - 1' : 'vzatý / zavírací kurz - 1');
+  }
+  if (dr.n) cards += card('v3-card-yellow', en ? 'Market moved toward model' : 'Trh se pohnul k modelu', `${dr.meanPp > 0 ? '+' : ''}${dr.meanPp.toFixed(1)} pp`,
+    `${pc(dr.towardModel, 0)} ${en ? 'toward' : 'k modelu'} · ${pc(dr.againstModel, 0)} ${en ? 'against' : 'proti'} · n=${dr.n}`);
+  const split = (obj, title) => {
+    const keys = Object.keys(obj); if (!keys.length) return '';
+    return `<div class="v3-card-detail" style="margin:0 0 4px;color:var(--text2)">${title}: ${keys.map(k => `${k} ${sg(obj[k].mean)} (n=${obj[k].n})`).join(' · ')}</div>`;
+  };
+  let verdict;
+  if (b.n < CLV_MIN_N) verdict = en ? `Not enough bets with a close yet (n=${b.n}, aim for ${CLV_MIN_N}+; CLV settles much faster than ROI).`
+    : `Zatím málo sázek se zavíracím kurzem (n=${b.n}, cíl ${CLV_MIN_N}+; CLV se ustálí mnohem dřív než ROI).`;
+  else if (b.mean - b.ci > 0) verdict = en ? '🟢 You beat Tipsport\'s close and it holds outside the noise. This is the profile bookmaker risk teams usually limit.'
+    : '🟢 Porážíš zavírací kurz Tipsportu a drží to i mimo šum. Přesně tenhle profil risk týmy sázkovek obvykle omezují.';
+  else if (b.mean > 0.02 && b.beatFair >= 0.55) verdict = en ? '🟡 Positive CLV, not yet clear of the noise. Tipsport sees the same signal; keep collecting.'
+    : '🟡 Kladné CLV, ale ještě v šumu. Tipsport vidí stejný signál; sbírej dál.';
+  else if (b.mean > 0) verdict = en ? '⚪ Around zero: no clear edge over Tipsport\'s close.' : '⚪ Kolem nuly: žádná jasná výhoda nad zavíracím kurzem Tipsportu.';
+  else verdict = en ? '🔴 Negative CLV: Tipsport\'s close is better than your prices.' : '🔴 Záporné CLV: zavírací kurz Tipsportu je lepší než tvoje kurzy.';
+  return `<div class="v3-sec-hd"><div class="v3-sec-title">📈 ${en ? 'CLV against Tipsport' : 'CLV proti Tipsportu'}</div></div>
+    <div class="v3-metrics-grid">${cards}</div>
+    <div class="v3-card-detail" style="margin:0 0 6px">${verdict}</div>
+    ${split(b.n ? Object.fromEntries(['<5', '5-10', '10+'].filter(k => st.byEdge[k]).map(k => [k + ' pp', st.byEdge[k]])) : {}, en ? 'By model edge at analysis' : 'Podle edge modelu při analýze')}
+    ${split(st.bySource, en ? 'By probability source' : 'Podle zdroje pravděpodobnosti')}
+    <div class="v3-card-detail" style="margin:0 0 6px;color:var(--text3)">${en
+      ? 'CLV = taken odds x vig-free closing probability - 1. "Posted price" counts bets where your odds were higher than Tipsport\'s closing price including its margin, the comparison a bookmaker sees first. Market vs model = how far Tipsport\'s vig-free price moved toward the side the model liked (all matches with a close, bet or not). Use the last pre-match price, never a live one.'
+      : 'CLV = vzatý kurz x férová zavírací pravděpodobnost - 1. „Vypsaný kurz“ počítá sázky, kde byl tvůj kurz vyšší než zavírací kurz Tipsportu včetně marže; tohle srovnání sázkovka vidí jako první. Trh vůči modelu = o kolik se férová cena Tipsportu posunula ke straně, kterou preferoval model (všechny zápasy se zavíracím kurzem, i bez sázky). Zadávej poslední prematch kurz, nikdy live.'}${st.pendingClose ? (en ? ` ${st.pendingClose} pending matches have no close yet.` : ` ${st.pendingClose} nevyřešených zápasů ještě nemá zavírací kurz.`) : ''}</div>
+    <div style="margin-bottom:18px"></div>`;
 }
 
 // Recompute everything derived from entry.actual: WAS, veto status, result block.
@@ -7389,6 +7570,7 @@ function exportHistory() {
     manualSaved:  manualEntries.length,
     probabilityModelVersion: PROB_MODEL_VERSION,
     calibration:  calibStats(vetoEntries),
+    clvTipsport:  clvStats(vetoEntries),
     legacyStandaloneRecords: loadLegacyOnly(),
     entries:      all
   };
@@ -8076,6 +8258,7 @@ function histRender() {
               ${t('js-save')}
             </button>
           </div>
+          ${clvFormHTML(e)}
         </td>
       </tr>`;
 
@@ -8315,7 +8498,7 @@ Object.assign(window, {
   generateInstagram, showConfirmDialog,
   toggleBO5Fields, loadSampleMatch, dismissSampleBanner,
   importLegacyReports, backfillSnapshots, renderMapCountPreview, showResTab,
-  matchStartHint, parseMatchStartInput, riToggle, riPreview, riApply, riSel, riModeChange, riCheckAll,
+  matchStartHint, parseMatchStartInput, clvSave, riToggle, riPreview, riApply, riSel, riModeChange, riCheckAll,
 });
 
 // ── v4.2: bo3.gg as a second data source (via the Worker proxy at /bo3/...) ─────────────────────
