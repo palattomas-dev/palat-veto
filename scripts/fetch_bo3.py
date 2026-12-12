@@ -2,7 +2,8 @@
 
 data/matches.jsonl  one match per line:
   [id, start_date, team1_id, team2_id, winner_id, bo_type, tier, team1_name, team2_name, team1_rank, team2_rank,
-   games[[map, winner_clan_name, winner_score, loser_score, begin_at]], slug]
+   games[[map, winner_clan_name, winner_score, loser_score, begin_at, loser_clan_name]], slug]
+  (rows stored before the loser name was added are refetched once in full)
 data/lineups.jsonl  one match per line: [match_id, [[player_id, nickname, side(1|2|0), rating, kills, deaths, adr], ...]]
   (empty list = bo3.gg has no player stats for that match)
 data/fetch_log.txt  appended run log (Actions logs are not readable from the session).
@@ -58,13 +59,14 @@ def save(path, store):
 
 def compact(m):
     t1, t2 = m.get("team1") or {}, m.get("team2") or {}
-    games = [[g.get("map_name"), g.get("winner_clan_name"), g.get("winner_clan_score"), g.get("loser_clan_score"), g.get("begin_at")]
+    games = [[g.get("map_name"), g.get("winner_clan_name"), g.get("winner_clan_score"), g.get("loser_clan_score"), g.get("begin_at"), g.get("loser_clan_name")]
              for g in (m.get("games") or []) if g.get("winner_clan_score") is not None]
     return [m["id"], m.get("start_date"), m.get("team1_id"), m.get("team2_id"), m.get("winner_team_id"), m.get("bo_type"), m.get("tier"),
             t1.get("name"), t2.get("name"), t1.get("rank"), t2.get("rank"), games, m.get("slug")]
 
 def fetch_matches(store):
-    if store:
+    old_format = any(len(g) < 6 for r in store.values() for g in (r[11] or []))
+    if store and not old_format:
         last = max(r[1] for r in store.values() if r[1])
         since = (datetime.fromisoformat(last[:10]) - timedelta(days=3)).strftime("%Y-%m-%d")
     else:

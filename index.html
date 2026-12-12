@@ -2782,7 +2782,7 @@ function runFullAnalysis(skipSave = false) {
       window._bo3RatingCtx = (E.RT && E.s1 && E.s2 && E.s1.id && E.s2.id) ? { RT: E.RT, idA: E.s1.id, idB: E.s2.id } : null;
       window._bo3StrengthCur = (E.st1 && E.st2) ? { eloA: E.st1.elo, eloB: E.st2.elo, nA: E.st1.n, nB: E.st2.n, rankA: E.st1.rank, rankB: E.st2.rank } : null;
       const stl = window._bo3StrengthCur ? `\n${en ? 'Team rating (bo3.gg, 180 days)' : 'Síla týmů (bo3.gg, 180 dní)'}: ${vetoData.teams[0]} ${Math.round(E.st1.elo)} (${E.st1.n} ${en ? 'matches' : 'zápasů'}${E.st1.rank ? ', #' + E.st1.rank : ''}), ${vetoData.teams[1]} ${Math.round(E.st2.elo)} (${E.st2.n} ${en ? 'matches' : 'zápasů'}${E.st2.rank ? ', #' + E.st2.rank : ''})` : '';
-      const rtl = window._bo3RatingCtx ? `\n${en ? 'Rating (all bo3.gg matches)' : 'Hodnocení (všechny zápasy bo3.gg)'}: ${vetoData.teams[0]} ${Math.round(E.RT.R[E.s1.id] ?? BO3R.INIT)} (${E.RT.n[E.s1.id] || 0} ${en ? 'maps' : 'map'}), ${vetoData.teams[1]} ${Math.round(E.RT.R[E.s2.id] ?? BO3R.INIT)} (${E.RT.n[E.s2.id] || 0} ${en ? 'maps' : 'map'})` : (E.RT ? '' : `\n${en ? 'Match database not downloaded yet: the rating is not used.' : 'Databáze zápasů ještě není stažená: hodnocení se nepoužije.'}`);
+      const rtl = (!E.RT && window._bo3DbOutdated) ? `\n${en ? 'Match database is in the old format: download it again in the bo3.gg card, the rating is not used until then.' : 'Databáze zápasů je ve starém formátu: stáhni ji znovu v kartě bo3.gg, do té doby se hodnocení nepoužije.'}` : window._bo3RatingCtx ? `\n${en ? 'Rating (all bo3.gg matches)' : 'Hodnocení (všechny zápasy bo3.gg)'}: ${vetoData.teams[0]} ${Math.round(E.RT.R[E.s1.id] ?? BO3R.INIT)} (${E.RT.n[E.s1.id] || 0} ${en ? 'maps' : 'map'}), ${vetoData.teams[1]} ${Math.round(E.RT.R[E.s2.id] ?? BO3R.INIT)} (${E.RT.n[E.s2.id] || 0} ${en ? 'maps' : 'map'})` : (E.RT ? '' : `\n${en ? 'Match database not downloaded yet: the rating is not used.' : 'Databáze zápasů ještě není stažená: hodnocení se nepoužije.'}`);
       const vc = window._vrsCur, vtx = (x) => x ? `#${x.rank} (${x.points} ${en ? 'pts' : 'b.'})` : (en ? 'not in the list' : 'není v žebříčku');
       const vl = vc ? `\nVRS ${vc.date}: ${vetoData.teams[0]} ${vtx(vc.a)}, ${vetoData.teams[1]} ${vtx(vc.b)}` : '';
       bo3Say(`${en ? 'Added from bo3.gg (3-6 months ago, weight' : 'Přidáno z bo3.gg (před 3-6 měsíci, váha'} ${BO3_OLD_WEIGHT}):\n${line('t1')}\n${line('t2')}${stl}${rtl}${vl}`);
@@ -8392,7 +8392,7 @@ const BO3R_W = 0.53;
 // strength-specific weights out of sample). BO1 with the predicted map: test Oct-Dec log loss 0.641 / hit 64% (379 BO1),
 // weight 0.78 (full fit). VRS was not tested on BO1, so BO1 uses the rating alone.
 const BO3R_W_BO1 = 0.78;
-const BO3DB_NAME = 'vp-bo3', BO3DB_VER = 1;
+const BO3DB_NAME = 'vp-bo3', BO3DB_VER = 1, BO3DB_SCHEMA = 2;   // schema 2: map rows carry the loser clan name
 function bo3DbOpen() {
   return new Promise((res, rej) => {
     const r = indexedDB.open(BO3DB_NAME, BO3DB_VER);
@@ -8413,6 +8413,12 @@ async function bo3DbAll(db) {
 // Fetches feed pages from the newest until the stored range is reached (or 12 months back on the first run).
 async function bo3Sync(opts = {}) {
   const db = await bo3DbOpen();
+  // a database from before schema 2 is cleared and downloaded again in full
+  if ((await bo3DbMeta(db, 'lastDate')) && (await bo3DbMeta(db, 'schema')) !== BO3DB_SCHEMA) {
+    if (!opts.full) return { pages: 0, added: 0, complete: false, outdated: true };
+    await bo3DbTx(db, 'm', 'readwrite', st => st.clear());
+    await bo3DbTx(db, 'meta', 'readwrite', st => st.clear());
+  }
   const last = await bo3DbMeta(db, 'lastDate');
   const stopAt = last ? new Date(Date.parse(last) - 3 * 864e5).toISOString() : new Date(Date.now() - BO3R.DAYS * 864e5).toISOString();
   const t0 = Date.now(), budget = opts.budgetMs || 8000, maxPages = opts.maxPages || 220;
@@ -8431,7 +8437,7 @@ async function bo3Sync(opts = {}) {
     off += 100;
   }
   // lastDate marks how far the stored range is complete; only move it when the gap to the old range was closed
-  if (finished || (!last && pages >= maxPages)) { await bo3DbMeta(db, 'lastDate', newest); await bo3DbMeta(db, 'syncedAt', new Date().toISOString()); }
+  if (finished || (!last && pages >= maxPages)) { await bo3DbMeta(db, 'lastDate', newest); await bo3DbMeta(db, 'syncedAt', new Date().toISOString()); if (!last) await bo3DbMeta(db, 'schema', BO3DB_SCHEMA); }
   window._bo3Ratings = null;   // recompute on next use
   return { pages, added, complete: finished };
 }
@@ -8466,11 +8472,20 @@ function bo3RatingsFromRows(rows) {
   rows.forEach(m => {
     const tm = Date.parse(m[1]); if (!(tm >= cut) || !m[2] || !m[3]) return;
     const n1 = N(m[7]), n2 = N(m[8]);
-    (m[11] || []).forEach(g => {
-      const wn = N(g[1]); if (!wn) return;
-      const a1 = wn === n1 || n1.includes(wn) || wn.includes(n1), a2 = wn === n2 || n2.includes(wn) || wn.includes(n2);
-      if (a1 === a2) return;
-      games.push({ t: Date.parse(g[4] || m[1]) || tm, A: m[2], B: m[3], map: bo3MapKey(g[0]), y: a1 ? 1 : 0, mov: Math.abs((g[2] || 0) - (g[3] || 0)) });
+    const gl = m[11] || [];
+    // bo3.gg names the map winner by its in-game clan name ("1win" for the team "1w Team"), so match the winner OR
+    // the loser name; if neither matches, a sweep (2:0, 3:0, BO1) still tells who won every map.
+    const sweep = m[4] && gl.length === Math.ceil((m[5] || 1) / 2) ? (m[4] === m[2] ? 1 : 0) : null;
+    const is = (x, n) => x && n && (x === n || n.includes(x) || x.includes(n));
+    gl.forEach(g => {
+      const wn = N(g[1]), ln = N(g[5]);
+      let y = null;
+      const w1 = is(wn, n1), w2 = is(wn, n2), l1 = is(ln, n1), l2 = is(ln, n2);
+      if ((w1 && !w2) || (l2 && !l1 && !w2)) y = 1;
+      else if ((w2 && !w1) || (l1 && !l2 && !w1)) y = 0;
+      else if (sweep !== null) y = sweep;
+      if (y === null) return;
+      games.push({ t: Date.parse(g[4] || m[1]) || tm, A: m[2], B: m[3], map: bo3MapKey(g[0]), y, mov: Math.abs((g[2] || 0) - (g[3] || 0)) });
     });
   });
   games.sort((a, b) => a.t - b.t);
@@ -8488,7 +8503,10 @@ function bo3RatingsFromRows(rows) {
 }
 async function bo3GetRatings() {
   if (window._bo3Ratings && Date.now() - window._bo3Ratings.builtAt < 30 * 60e3) return window._bo3Ratings;
-  const db = await bo3DbOpen(); const rows = await bo3DbAll(db);
+  const db = await bo3DbOpen();
+  if ((await bo3DbMeta(db, 'schema')) !== BO3DB_SCHEMA) { window._bo3DbOutdated = !!(await bo3DbMeta(db, 'lastDate')); return null; }
+  window._bo3DbOutdated = false;
+  const rows = await bo3DbAll(db);
   if (!rows.length) return null;
   window._bo3Ratings = bo3RatingsFromRows(rows);
   window._bo3Ratings.matches = rows.length;
@@ -8515,6 +8533,7 @@ function bo3RatingPredict(RT, idA, idB, prediction, fmt) {
 }
 function bo3DbStatusText(RT) {
   const en = _lang === 'en';
+  if (!RT && window._bo3DbOutdated) return en ? 'Match database: old format (map winners were sometimes dropped). Download it again (about two minutes).' : 'Databáze zápasů: starý formát (někdy se ztrácel vítěz mapy). Stáhni ji znovu (asi dvě minuty).';
   if (!RT) return en ? 'Match database: empty. Download it once (about a minute).' : 'Databáze zápasů: prázdná. Stáhni ji jednou (asi minuta).';
   return (en ? 'Match database: ' : 'Databáze zápasů: ') + `${RT.matches} ${en ? 'matches' : 'zápasů'}, ${RT.games} ${en ? 'maps' : 'map'}` + (RT.lastDate ? `, ${en ? 'latest' : 'poslední'} ${String(RT.lastDate).slice(0, 10)}` : '');
 }
@@ -8559,6 +8578,7 @@ async function bo3PrefetchAndRerun(vd, key) {
       const db = await bo3DbOpen(); const syncedAt = await bo3DbMeta(db, 'syncedAt'); const hasData = await bo3DbMeta(db, 'lastDate');
       if (hasData && (!syncedAt || Date.now() - Date.parse(syncedAt) > 6 * 3600e3)) await bo3Sync({ budgetMs: 5000, maxPages: 15 });
       if (hasData) RT = await bo3GetRatings();
+      if (window._bo3DbOutdated) bo3DbStatusRefresh();
     } catch (eR) { console.warn('[CS2 Engine] bo3 ratings:', eR); }
     try { await vrsLoad(); } catch (eV) {}
     let st1 = null, st2 = null;

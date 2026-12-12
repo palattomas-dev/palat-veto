@@ -71,7 +71,7 @@ async function feed(off, ctx) {
   const rows = (j.results || []).filter(m => m.start_date).map(m => {
     const t1 = m.team1 || {}, t2 = m.team2 || {};
     const g = (m.games || []).filter(x => x.winner_clan_score != null)
-      .map(x => [x.map_name, x.winner_clan_name, x.winner_clan_score, x.loser_clan_score, x.begin_at]);
+      .map(x => [x.map_name, x.winner_clan_name, x.winner_clan_score, x.loser_clan_score, x.begin_at, x.loser_clan_name]);
     return [m.id, m.start_date, m.team1_id, m.team2_id, m.winner_team_id, m.bo_type, m.tier, t1.name || null, t2.name || null, t1.rank || null, t2.rank || null, g];
   });
   const res = new Response(JSON.stringify({ rows }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=' + (off === 0 ? 300 : 1800) } });
