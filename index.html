@@ -493,6 +493,10 @@ position:relative;overflow:hidden;
     <button class="btn-sec" type="button" onclick="bo3Load('replace')" data-i18n="bo3-replace">Nahradit vše daty z bo3.gg</button>
   </div>
   <div id="bo3-status" class="vs-note" style="font-size:11px;margin:8px 0 0;white-space:pre-line"></div>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--brd)">
+    <button class="btn-sec" type="button" onclick="bo3SyncButton()" data-i18n="bo3-sync">Stáhnout / aktualizovat databázi zápasů</button>
+    <span id="bo3-db-status" class="vs-note" style="font-size:11px"></span>
+  </div>
 </div>
 
 <!-- ══ INPUT ══ -->
@@ -1302,6 +1306,7 @@ const TRANSLATIONS = {
     'bo3-title': 'Doplnit data z bo3.gg', 'bo3-hint': 'PRO TÝMY, KTERÉ HLTV NEMÁ NEBO MAJÍ MÁLO MAP', 'bo3-t1': 'Tým 1', 'bo3-t2': 'Tým 2', 'bo3-period': 'Období',
     'bo3-fill': 'Doplnit jen tým bez dat', 'bo3-replace': 'Nahradit vše daty z bo3.gg',
     'bo3-auto': 'Při analýze automaticky přidat starší zápasy z bo3.gg (před 3-6 měsíci)',
+    'bo3-sync': 'Stáhnout / aktualizovat databázi zápasů',
     'ms-win-title':   'Win % - Lineup Winrate',
     'ms-win-hint':    'MAP STATS · MATCH LINEUP CORE WINRATE',
     'ms-pick-title':  'Pick % - Pick Possibilities',
@@ -1446,6 +1451,7 @@ const TRANSLATIONS = {
     'bo3-title': 'Fill in data from bo3.gg', 'bo3-hint': 'FOR TEAMS HLTV DOES NOT COVER OR WITH FEW MAPS', 'bo3-t1': 'Team 1', 'bo3-t2': 'Team 2', 'bo3-period': 'Period',
     'bo3-fill': 'Fill only the team without data', 'bo3-replace': 'Replace all with bo3.gg data',
     'bo3-auto': 'Automatically add older matches from bo3.gg during the analysis (3-6 months ago)',
+    'bo3-sync': 'Download / update the match database',
     'ms-win-title':   'Win % - Lineup Winrate',
     'ms-win-hint':    'MAP STATS · MATCH LINEUP CORE WINRATE',
     'ms-pick-title':  'Pick % - Pick Possibilities',
@@ -2757,6 +2763,7 @@ function runFullAnalysis(skipSave = false) {
   let vetoDataHltv = null;
   window._bo3Summary = null;
   window._bo3StrengthCur = null;
+  window._bo3RatingCtx = null;
   const manualBo3 = window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win;
   if (vetoData && vetoData.teams && !skipSave && !manualBo3 && bo3AutoEnabled()) {
     const key = bo3EnrichKey(vetoData);
@@ -2770,9 +2777,11 @@ function runFullAnalysis(skipSave = false) {
       const en = _lang === 'en', S = window._bo3Summary;
       const line = (side) => S[side].found ? `${S[side].name}: +${S[side].addedMaps} ${en ? 'older maps' : 'starších map'} (bo3.gg „${S[side].bo3Name}“, HLTV ${S[side].hltvMaps})` : `${S[side].name || side}: ${en ? 'not found on bo3.gg' : 'na bo3.gg nenalezen'}`;
       const E = window._bo3Enrich;
+      window._bo3RatingCtx = (E.RT && E.s1 && E.s2 && E.s1.id && E.s2.id) ? { RT: E.RT, idA: E.s1.id, idB: E.s2.id } : null;
       window._bo3StrengthCur = (E.st1 && E.st2) ? { eloA: E.st1.elo, eloB: E.st2.elo, nA: E.st1.n, nB: E.st2.n, rankA: E.st1.rank, rankB: E.st2.rank } : null;
       const stl = window._bo3StrengthCur ? `\n${en ? 'Team rating (bo3.gg, 180 days)' : 'Síla týmů (bo3.gg, 180 dní)'}: ${vetoData.teams[0]} ${Math.round(E.st1.elo)} (${E.st1.n} ${en ? 'matches' : 'zápasů'}${E.st1.rank ? ', #' + E.st1.rank : ''}), ${vetoData.teams[1]} ${Math.round(E.st2.elo)} (${E.st2.n} ${en ? 'matches' : 'zápasů'}${E.st2.rank ? ', #' + E.st2.rank : ''})` : '';
-      bo3Say(`${en ? 'Added from bo3.gg (3-6 months ago, weight' : 'Přidáno z bo3.gg (před 3-6 měsíci, váha'} ${BO3_OLD_WEIGHT}):\n${line('t1')}\n${line('t2')}${stl}`);
+      const rtl = window._bo3RatingCtx ? `\n${en ? 'Rating (all bo3.gg matches)' : 'Hodnocení (všechny zápasy bo3.gg)'}: ${vetoData.teams[0]} ${Math.round(E.RT.R[E.s1.id] ?? BO3R.INIT)} (${E.RT.n[E.s1.id] || 0} ${en ? 'maps' : 'map'}), ${vetoData.teams[1]} ${Math.round(E.RT.R[E.s2.id] ?? BO3R.INIT)} (${E.RT.n[E.s2.id] || 0} ${en ? 'maps' : 'map'})` : (E.RT ? '' : `\n${en ? 'Match database not downloaded yet: the rating is not used.' : 'Databáze zápasů ještě není stažená: hodnocení se nepoužije.'}`);
+      bo3Say(`${en ? 'Added from bo3.gg (3-6 months ago, weight' : 'Přidáno z bo3.gg (před 3-6 měsíci, váha'} ${BO3_OLD_WEIGHT}):\n${line('t1')}\n${line('t2')}${stl}${rtl}`);
     } else {
       bo3Say((_lang === 'en' ? 'bo3.gg not reachable, analysed with HLTV data only: ' : 'bo3.gg nedostupné, analýza jen z dat HLTV: ') + window._bo3Enrich.err);
     }
@@ -4429,12 +4438,22 @@ function computeProbAndEdge(entry, confOverrides, formAdjust, oddsT1, oddsT2) {
   const p1Model = p1;
   let bo3Applied = false, pBo3Elo = null;
   const bs = entry.bo3Strength;
-  if (fmt === 'BO3' && bs && bs.nA >= BO3_MIN_MATCHES && bs.nB >= BO3_MIN_MATCHES && isFinite(bs.eloA) && isFinite(bs.eloB)) {
+  const br = entry.bo3Rating;
+  let probSource = 'model', pRating = null;
+  if (br && br.ok && br.pRaw > 0 && br.pRaw < 1) {
+    // v4.3: rating replaces the model's automatic number; manual slider moves (vs the automatic suggestion) still apply.
+    const st1 = combineFormSuggestions(entry.h2hDominance?.adjust, entry.analyticsFormSuggest?.adjust);
+    const auto = combineFormSuggestions(entry.rankingAdjust?.adjust, st1.value).value;
+    pRating = 1 / (1 + Math.exp(-(br.w || BO3R_W) * Math.log(br.pRaw / (1 - br.pRaw))));
+    p1 = Math.min(0.99, Math.max(0.01, pRating + (formAdjust - auto) / 100));
+    probSource = 'bo3-rating';
+  } else if (fmt === 'BO3' && bs && bs.nA >= BO3_MIN_MATCHES && bs.nB >= BO3_MIN_MATCHES && isFinite(bs.eloA) && isFinite(bs.eloB)) {
     const d = (bs.eloA - bs.eloB) / 400 * Math.LN10;
     pBo3Elo = 1 / (1 + Math.exp(-d));
     const z = BO3_W_MODEL * Math.log(p1 / (1 - p1)) + BO3_W_ELO * d;
     p1 = Math.min(0.99, Math.max(0.01, 1 / (1 + Math.exp(-z))));
     bo3Applied = true;
+    probSource = 'bo3-strength';
   }
   const p2 = 1 - p1;
 
@@ -4446,7 +4465,7 @@ function computeProbAndEdge(entry, confOverrides, formAdjust, oddsT1, oddsT2) {
   }
 
   const p_decider = prob.p_decider ?? null;
-  return { fmt, prob, rawP1, p1, p2, implied, edge1, edge2, p_decider, p1Model, bo3Applied, pBo3Elo };
+  return { fmt, prob, rawP1, p1, p2, implied, edge1, edge2, p_decider, p1Model, bo3Applied, pBo3Elo, probSource, pRating };
 }
 
 /**
@@ -5378,6 +5397,8 @@ function buildProbSnapshot(entry, opts = {}) {
     p2: r6(calc.p2),
     p1Model: r6(calc.p1Model),
     bo3: calc.bo3Applied ? { ...entry.bo3Strength, pElo: r6(calc.pBo3Elo), wModel: BO3_W_MODEL, wElo: BO3_W_ELO } : null,
+    probSource: calc.probSource,
+    bo3Rating: calc.probSource === 'bo3-rating' ? { pRaw: r6(entry.bo3Rating.pRaw), p: r6(calc.pRating), maps: entry.bo3Rating.maps, nA: entry.bo3Rating.nA, nB: entry.bo3Rating.nB, w: entry.bo3Rating.w } : null,
     odds: hasOdds ? {
       t1: oddsT1, t2: oddsT2,
       source: 'hltv_median_paste',
@@ -5961,7 +5982,10 @@ function probRecalc(id) {
   const bn = document.getElementById(`bo3note-${id}`);
   if (bn) {
     const en = _lang === 'en';
-    bn.textContent = state.bo3Applied
+    const brr = state.entry && state.entry.bo3Rating;
+    bn.textContent = state.probSource === 'bo3-rating'
+      ? `📊 ${en ? 'From the bo3.gg rating (team strength + map offset)' : 'Z hodnocení bo3.gg (síla týmu + korekce mapy)'}: ${brr.maps.map(x => x.map + ' ' + fmtPct(x.p)).join(' · ')} → ${team1} ${fmtPct(state.pRating)}. ${en ? 'HLTV model' : 'Model z HLTV'} ${fmtPct(state.p1Model)}. ${en ? 'Backtest: hit 56.9% -> 61.0% (462 matches); the market was still better.' : 'Backtest: trefa 56,9 % -> 61,0 % (462 zápasů), trh byl pořád lepší.'}`
+      : state.bo3Applied
       ? `📊 ${en ? 'Combined with bo3.gg team rating' : 'Zkombinováno se sílou týmů z bo3.gg'}: ${en ? 'model' : 'model'} ${fmtPct(state.p1Model)} · ${en ? 'rating' : 'síla'} ${fmtPct(state.pBo3Elo)} → ${team1} ${fmtPct(p1)}. ${en ? 'Backtest: hit 56.5% -> 60.3% (474 matches); the market was still better.' : 'Backtest: trefa 56,5 % -> 60,3 % (474 zápasů), trh byl pořád lepší.'}`
       : '';
   }
@@ -6369,6 +6393,7 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       bo3Auto: window._bo3Summary ? { ...window._bo3Summary, weight: BO3_OLD_WEIGHT, window: '3-6m' } : null,
       hltvOnly: window._bo3Compare || null,
       bo3Strength: window._bo3StrengthCur ? { ...window._bo3StrengthCur } : null,
+      bo3Rating: window._bo3RatingCtx ? bo3RatingPredict(window._bo3RatingCtx.RT, window._bo3RatingCtx.idA, window._bo3RatingCtx.idB, prediction, format) : null,
       dataSource: (window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win) ? { t1: window._bo3Source.t1, t2: window._bo3Source.t2, months: window._bo3Source.months, at: window._bo3Source.at } : null,
       reasons:   reasons || [],
       actual:    null,
@@ -8335,6 +8360,131 @@ function bo3BuildBlocks(t1, t2, A, B, maps) {
   return [0, 1, 2].map(k => hd[k] + '\nWin %Pick %Ban %\n' + t1 + '\n' + t2 + '\n' +
     maps.map(m => { const a = cell(A[m], k), b = cell(B[m], k); return [a[0], a[1], m, b[0], b[1]].join('\n'); }).join('\n'));
 }
+
+// ── v4.3 (step 1): global team rating with map offsets from the bo3.gg match database ─────────────
+// Every finished CS2 match on bo3.gg (12 months) is stored in the browser (IndexedDB) and replayed map by
+// map: each team has a rating and a small per-map offset (Elo scale). Map win p = 1 / (1 + 10^(-(RA+OA,m-RB-OB,m)/400)).
+// Updates use the round margin (ln(1+margin)/ln 7) and double speed for a team's first 20 maps.
+// Backtest (Dec 2026): maps Oct-Dec out of sample log loss 0.6555 / hit 61.2% (map win rate alone 0.684).
+// On 462 resolved BO3 from history (2-fold by time): log loss 0.669 / hit 61.0% vs current model 0.688 / 56.9%;
+// on the 255 with odds 0.654 vs market 0.628. The HLTV model added nothing on top (weight ~0), so when both teams
+// are rated the match probability comes from the rating, calibrated by BO3R_W (full-sample fit 0.53 +- 0.10).
+const BO3R = { K: 24, KM: 8, NNEW: 20, NEWMULT: 2, INIT: 1500, DAYS: 365, MIN_MAPS: 15 };
+const BO3R_W = 0.53;
+const BO3DB_NAME = 'vp-bo3', BO3DB_VER = 1;
+function bo3DbOpen() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(BO3DB_NAME, BO3DB_VER);
+    r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('m')) db.createObjectStore('m'); if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta'); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+function bo3DbTx(db, store, mode, fn) {
+  return new Promise((res, rej) => { const tx = db.transaction(store, mode); const st = tx.objectStore(store); const out = fn(st); tx.oncomplete = () => res(out && out.result !== undefined ? out.result : out); tx.onerror = () => rej(tx.error); });
+}
+async function bo3DbMeta(db, key, val) {
+  if (val === undefined) return new Promise((res) => { const tx = db.transaction('meta'); const q = tx.objectStore('meta').get(key); q.onsuccess = () => res(q.result); q.onerror = () => res(null); });
+  return bo3DbTx(db, 'meta', 'readwrite', st => st.put(val, key));
+}
+async function bo3DbAll(db) {
+  return new Promise((res, rej) => { const tx = db.transaction('m'); const q = tx.objectStore('m').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); });
+}
+// Fetches feed pages from the newest until the stored range is reached (or 12 months back on the first run).
+async function bo3Sync(opts = {}) {
+  const db = await bo3DbOpen();
+  const last = await bo3DbMeta(db, 'lastDate');
+  const stopAt = last ? new Date(Date.parse(last) - 3 * 864e5).toISOString() : new Date(Date.now() - BO3R.DAYS * 864e5).toISOString();
+  const t0 = Date.now(), budget = opts.budgetMs || 8000, maxPages = opts.maxPages || 220;
+  let off = 0, pages = 0, added = 0, newest = last || '', finished = false;
+  while (pages < maxPages) {
+    if (!opts.full && Date.now() - t0 > budget) break;
+    const r = await fetch('/bo3/feed?offset=' + off);
+    if (!r.ok) throw new Error('feed ' + r.status);
+    const rows = (await r.json()).rows || [];
+    if (!rows.length) { finished = true; break; }
+    await bo3DbTx(db, 'm', 'readwrite', st => { rows.forEach(x => st.put(x, x[0])); });
+    added += rows.length; pages++;
+    rows.forEach(x => { if (x[1] > newest) newest = x[1]; });
+    if (opts.onProgress) opts.onProgress(pages, rows[rows.length - 1][1]);
+    if (rows[rows.length - 1][1] < stopAt || rows.length < 100) { finished = true; break; }
+    off += 100;
+  }
+  // lastDate marks how far the stored range is complete; only move it when the gap to the old range was closed
+  if (finished || (!last && pages >= maxPages)) { await bo3DbMeta(db, 'lastDate', newest); await bo3DbMeta(db, 'syncedAt', new Date().toISOString()); }
+  window._bo3Ratings = null;   // recompute on next use
+  return { pages, added, complete: finished };
+}
+function bo3MapKey(s) { const x = String(s || '').toLowerCase().replace(/^de_/, '').replace(/[^a-z0-9]/g, ''); return x === 'dustii' ? 'dust2' : x; }
+function bo3RatingsFromRows(rows) {
+  const N = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const cut = Date.now() - BO3R.DAYS * 864e5;
+  const games = [];
+  rows.forEach(m => {
+    const tm = Date.parse(m[1]); if (!(tm >= cut) || !m[2] || !m[3]) return;
+    const n1 = N(m[7]), n2 = N(m[8]);
+    (m[11] || []).forEach(g => {
+      const wn = N(g[1]); if (!wn) return;
+      const a1 = wn === n1 || n1.includes(wn) || wn.includes(n1), a2 = wn === n2 || n2.includes(wn) || wn.includes(n2);
+      if (a1 === a2) return;
+      games.push({ t: Date.parse(g[4] || m[1]) || tm, A: m[2], B: m[3], map: bo3MapKey(g[0]), y: a1 ? 1 : 0, mov: Math.abs((g[2] || 0) - (g[3] || 0)) });
+    });
+  });
+  games.sort((a, b) => a.t - b.t);
+  const R = {}, O = {}, n = {}, last = {};
+  const r0 = (t) => R[t] ?? BO3R.INIT, o0 = (t, m) => O[t + '|' + m] ?? 0;
+  games.forEach(g => {
+    const p = 1 / (1 + Math.pow(10, -(r0(g.A) + o0(g.A, g.map) - r0(g.B) - o0(g.B, g.map)) / 400));
+    const err = g.y - p, mult = Math.log(1 + g.mov) / Math.log(7);
+    const kA = BO3R.K * ((n[g.A] || 0) < BO3R.NNEW ? BO3R.NEWMULT : 1) * mult, kB = BO3R.K * ((n[g.B] || 0) < BO3R.NNEW ? BO3R.NEWMULT : 1) * mult;
+    R[g.A] = r0(g.A) + kA * err; R[g.B] = r0(g.B) - kB * err;
+    O[g.A + '|' + g.map] = o0(g.A, g.map) + BO3R.KM * mult * err; O[g.B + '|' + g.map] = o0(g.B, g.map) - BO3R.KM * mult * err;
+    n[g.A] = (n[g.A] || 0) + 1; n[g.B] = (n[g.B] || 0) + 1; last[g.A] = g.t; last[g.B] = g.t;
+  });
+  return { R, O, n, last, games: games.length, builtAt: Date.now() };
+}
+async function bo3GetRatings() {
+  if (window._bo3Ratings && Date.now() - window._bo3Ratings.builtAt < 30 * 60e3) return window._bo3Ratings;
+  const db = await bo3DbOpen(); const rows = await bo3DbAll(db);
+  if (!rows.length) return null;
+  window._bo3Ratings = bo3RatingsFromRows(rows);
+  window._bo3Ratings.matches = rows.length;
+  window._bo3Ratings.lastDate = await bo3DbMeta(db, 'lastDate');
+  return window._bo3Ratings;
+}
+// Probabilities for the predicted maps of an analysis. Returns null when a team has too few rated maps.
+function bo3RatingPredict(RT, idA, idB, prediction, fmt) {
+  if (!RT || !idA || !idB) return null;
+  const nA = RT.n[idA] || 0, nB = RT.n[idB] || 0;
+  const r = (t) => RT.R[t] ?? BO3R.INIT, o = (t, m) => RT.O[t + '|' + m] ?? 0;
+  const pm = (m) => { const k = bo3MapKey(m); return 1 / (1 + Math.pow(10, -(r(idA) + o(idA, k) - r(idB) - o(idB, k)) / 400)); };
+  const out = { idA, idB, nA, nB, ratingA: Math.round(r(idA)), ratingB: Math.round(r(idB)), w: BO3R_W, maps: [] };
+  if (fmt === 'BO3' && prediction && prediction.map1 && prediction.map2 && prediction.decider) {
+    const p1 = pm(prediction.map1), p2 = pm(prediction.map2), p3 = pm(prediction.decider);
+    out.maps = [[prediction.map1, p1], [prediction.map2, p2], [prediction.decider, p3]].map(([m, p]) => ({ map: m, p: Math.round(p * 1e4) / 1e4 }));
+    out.pRaw = p1 * p2 + (p1 * (1 - p2) + (1 - p1) * p2) * p3;
+  } else if (prediction && (prediction.decider || prediction.map1)) {
+    const m = prediction.decider || prediction.map1; const p = pm(m);
+    out.maps = [{ map: m, p: Math.round(p * 1e4) / 1e4 }]; out.pRaw = p;
+  }
+  out.ok = fmt === 'BO3' && out.pRaw != null && nA >= BO3R.MIN_MAPS && nB >= BO3R.MIN_MAPS;
+  return out;
+}
+function bo3DbStatusText(RT) {
+  const en = _lang === 'en';
+  if (!RT) return en ? 'Match database: empty. Download it once (about a minute).' : 'Databáze zápasů: prázdná. Stáhni ji jednou (asi minuta).';
+  return (en ? 'Match database: ' : 'Databáze zápasů: ') + `${RT.matches} ${en ? 'matches' : 'zápasů'}, ${RT.games} ${en ? 'maps' : 'map'}` + (RT.lastDate ? `, ${en ? 'latest' : 'poslední'} ${String(RT.lastDate).slice(0, 10)}` : '');
+}
+async function bo3SyncButton() {
+  const el = document.getElementById('bo3-db-status'); const en = _lang === 'en';
+  const say = (t) => { if (el) el.textContent = t; };
+  try {
+    say(en ? 'Downloading...' : 'Stahuji...');
+    await bo3Sync({ full: true, onProgress: (p, d) => say(`${en ? 'Downloading' : 'Stahuji'}: ${p} ${en ? 'pages' : 'stránek'}, ${en ? 'back to' : 'zpět do'} ${String(d).slice(0, 10)}`) });
+    const RT = await bo3GetRatings(); say(bo3DbStatusText(RT));
+  } catch (e) { say((en ? 'Download failed: ' : 'Stažení selhalo: ') + e.message); }
+}
+async function bo3DbStatusRefresh() { try { const RT = await bo3GetRatings(); const el = document.getElementById('bo3-db-status'); if (el) el.textContent = bo3DbStatusText(RT); } catch (e) {} }
+
 // ── v4.2: automatic enrichment during the analysis ──────────────────────────────────────────────
 // HLTV covers the last 3 months (match lineup). bo3.gg adds the same teams' maps from 3 to 6 months ago,
 // a window HLTV does not count, so nothing is counted twice. Those older maps get weight 0.5 (older and not
@@ -8360,9 +8510,15 @@ async function bo3PrefetchAndRerun(vd, key) {
   const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000));
   try {
     const [s1, s2] = await Promise.race([Promise.all([bo3TeamStats(n1, BO3_FROM_MONTHS, BO3_TO_MONTHS), bo3TeamStats(n2, BO3_FROM_MONTHS, BO3_TO_MONTHS)]), timeout]);
+    let RT = null;
+    try {
+      const db = await bo3DbOpen(); const syncedAt = await bo3DbMeta(db, 'syncedAt'); const hasData = await bo3DbMeta(db, 'lastDate');
+      if (hasData && (!syncedAt || Date.now() - Date.parse(syncedAt) > 6 * 3600e3)) await bo3Sync({ budgetMs: 5000, maxPages: 15 });
+      if (hasData) RT = await bo3GetRatings();
+    } catch (eR) { console.warn('[CS2 Engine] bo3 ratings:', eR); }
     let st1 = null, st2 = null;
     try { [st1, st2] = await Promise.race([Promise.all([bo3Strength(s1), bo3Strength(s2)]), timeout]); } catch (e2) { console.warn('[CS2 Engine] bo3 strength:', e2); }
-    window._bo3Enrich = { key, ok: true, s1, s2, st1, st2 };
+    window._bo3Enrich = { key, ok: true, s1, s2, st1, st2, RT };
   } catch (e) {
     window._bo3Enrich = { key, ok: false, err: e.message };
   }
@@ -8497,6 +8653,7 @@ function migrateVetoOrder() {
   } catch(e) { console.error('init tabs', e); }
   try { window._vetoOrderMigration = migrateVetoOrder(); } catch(e) { console.error('init veto order', e); }
   try { const cb = document.getElementById('bo3-auto'); if (cb) cb.checked = bo3AutoEnabled(); } catch(e) {}
+  try { if (location.protocol !== 'file:' && window.indexedDB) bo3DbStatusRefresh(); } catch(e) {}
   try { backfillResultsStored(); } catch(e) { console.error('init results', e); }
   try { histRender(); } catch(e) { console.error('init history', e); }
   // Auto-load the sample match for anyone who hasn't dismissed it on this
