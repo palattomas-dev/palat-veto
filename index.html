@@ -2764,6 +2764,7 @@ function runFullAnalysis(skipSave = false) {
   window._bo3Summary = null;
   window._bo3StrengthCur = null;
   window._bo3RatingCtx = null;
+  window._vrsCur = null;
   const manualBo3 = window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win;
   if (vetoData && vetoData.teams && !skipSave && !manualBo3 && bo3AutoEnabled()) {
     const key = bo3EnrichKey(vetoData);
@@ -2777,11 +2778,14 @@ function runFullAnalysis(skipSave = false) {
       const en = _lang === 'en', S = window._bo3Summary;
       const line = (side) => S[side].found ? `${S[side].name}: +${S[side].addedMaps} ${en ? 'older maps' : 'starších map'} (bo3.gg „${S[side].bo3Name}“, HLTV ${S[side].hltvMaps})` : `${S[side].name || side}: ${en ? 'not found on bo3.gg' : 'na bo3.gg nenalezen'}`;
       const E = window._bo3Enrich;
+      window._vrsCur = window._vrs ? { date: window._vrs.date, a: vrsFind(window._vrs, vetoData.teams[0]), b: vrsFind(window._vrs, vetoData.teams[1]) } : null;
       window._bo3RatingCtx = (E.RT && E.s1 && E.s2 && E.s1.id && E.s2.id) ? { RT: E.RT, idA: E.s1.id, idB: E.s2.id } : null;
       window._bo3StrengthCur = (E.st1 && E.st2) ? { eloA: E.st1.elo, eloB: E.st2.elo, nA: E.st1.n, nB: E.st2.n, rankA: E.st1.rank, rankB: E.st2.rank } : null;
       const stl = window._bo3StrengthCur ? `\n${en ? 'Team rating (bo3.gg, 180 days)' : 'Síla týmů (bo3.gg, 180 dní)'}: ${vetoData.teams[0]} ${Math.round(E.st1.elo)} (${E.st1.n} ${en ? 'matches' : 'zápasů'}${E.st1.rank ? ', #' + E.st1.rank : ''}), ${vetoData.teams[1]} ${Math.round(E.st2.elo)} (${E.st2.n} ${en ? 'matches' : 'zápasů'}${E.st2.rank ? ', #' + E.st2.rank : ''})` : '';
       const rtl = window._bo3RatingCtx ? `\n${en ? 'Rating (all bo3.gg matches)' : 'Hodnocení (všechny zápasy bo3.gg)'}: ${vetoData.teams[0]} ${Math.round(E.RT.R[E.s1.id] ?? BO3R.INIT)} (${E.RT.n[E.s1.id] || 0} ${en ? 'maps' : 'map'}), ${vetoData.teams[1]} ${Math.round(E.RT.R[E.s2.id] ?? BO3R.INIT)} (${E.RT.n[E.s2.id] || 0} ${en ? 'maps' : 'map'})` : (E.RT ? '' : `\n${en ? 'Match database not downloaded yet: the rating is not used.' : 'Databáze zápasů ještě není stažená: hodnocení se nepoužije.'}`);
-      bo3Say(`${en ? 'Added from bo3.gg (3-6 months ago, weight' : 'Přidáno z bo3.gg (před 3-6 měsíci, váha'} ${BO3_OLD_WEIGHT}):\n${line('t1')}\n${line('t2')}${stl}${rtl}`);
+      const vc = window._vrsCur, vtx = (x) => x ? `#${x.rank} (${x.points} ${en ? 'pts' : 'b.'})` : (en ? 'not in the list' : 'není v žebříčku');
+      const vl = vc ? `\nVRS ${vc.date}: ${vetoData.teams[0]} ${vtx(vc.a)}, ${vetoData.teams[1]} ${vtx(vc.b)}` : '';
+      bo3Say(`${en ? 'Added from bo3.gg (3-6 months ago, weight' : 'Přidáno z bo3.gg (před 3-6 měsíci, váha'} ${BO3_OLD_WEIGHT}):\n${line('t1')}\n${line('t2')}${stl}${rtl}${vl}`);
     } else {
       bo3Say((_lang === 'en' ? 'bo3.gg not reachable, analysed with HLTV data only: ' : 'bo3.gg nedostupné, analýza jen z dat HLTV: ') + window._bo3Enrich.err);
     }
@@ -4444,9 +4448,16 @@ function computeProbAndEdge(entry, confOverrides, formAdjust, oddsT1, oddsT2) {
     // v4.3: rating replaces the model's automatic number; manual slider moves (vs the automatic suggestion) still apply.
     const st1 = combineFormSuggestions(entry.h2hDominance?.adjust, entry.analyticsFormSuggest?.adjust);
     const auto = combineFormSuggestions(entry.rankingAdjust?.adjust, st1.value).value;
-    pRating = 1 / (1 + Math.exp(-(br.w || BO3R_W) * Math.log(br.pRaw / (1 - br.pRaw))));
+    const lr = Math.log(br.pRaw / (1 - br.pRaw));
+    if (entry.vrs) { pRating = 1 / (1 + Math.exp(-(VRS_W_RATING * lr + VRS_W_VRS * vrsDiff(entry.vrs)))); probSource = 'bo3-rating+vrs'; }
+    else { pRating = 1 / (1 + Math.exp(-(br.w || BO3R_W) * lr)); probSource = 'bo3-rating'; }
     p1 = Math.min(0.99, Math.max(0.01, pRating + (formAdjust - auto) / 100));
-    probSource = 'bo3-rating';
+  } else if (fmt === 'BO3' && entry.vrs && entry.vrs.a && entry.vrs.b) {
+    const st1v = combineFormSuggestions(entry.h2hDominance?.adjust, entry.analyticsFormSuggest?.adjust);
+    const autoV = combineFormSuggestions(entry.rankingAdjust?.adjust, st1v.value).value;
+    pRating = 1 / (1 + Math.exp(-VRS_W_ALONE * vrsDiff(entry.vrs)));
+    p1 = Math.min(0.99, Math.max(0.01, pRating + (formAdjust - autoV) / 100));
+    probSource = 'vrs';
   } else if (fmt === 'BO3' && bs && bs.nA >= BO3_MIN_MATCHES && bs.nB >= BO3_MIN_MATCHES && isFinite(bs.eloA) && isFinite(bs.eloB)) {
     const d = (bs.eloA - bs.eloB) / 400 * Math.LN10;
     pBo3Elo = 1 / (1 + Math.exp(-d));
@@ -5398,7 +5409,8 @@ function buildProbSnapshot(entry, opts = {}) {
     p1Model: r6(calc.p1Model),
     bo3: calc.bo3Applied ? { ...entry.bo3Strength, pElo: r6(calc.pBo3Elo), wModel: BO3_W_MODEL, wElo: BO3_W_ELO } : null,
     probSource: calc.probSource,
-    bo3Rating: calc.probSource === 'bo3-rating' ? { pRaw: r6(entry.bo3Rating.pRaw), p: r6(calc.pRating), maps: entry.bo3Rating.maps, nA: entry.bo3Rating.nA, nB: entry.bo3Rating.nB, w: entry.bo3Rating.w } : null,
+    vrs: entry.vrs || null,
+    bo3Rating: String(calc.probSource).startsWith('bo3-rating') ? { pRaw: r6(entry.bo3Rating.pRaw), p: r6(calc.pRating), maps: entry.bo3Rating.maps, nA: entry.bo3Rating.nA, nB: entry.bo3Rating.nB, w: entry.bo3Rating.w } : null,
     odds: hasOdds ? {
       t1: oddsT1, t2: oddsT2,
       source: 'hltv_median_paste',
@@ -5983,8 +5995,12 @@ function probRecalc(id) {
   if (bn) {
     const en = _lang === 'en';
     const brr = state.entry && state.entry.bo3Rating;
-    bn.textContent = state.probSource === 'bo3-rating'
-      ? `📊 ${en ? 'From the bo3.gg rating (team strength + map offset)' : 'Z hodnocení bo3.gg (síla týmu + korekce mapy)'}: ${brr.maps.map(x => x.map + ' ' + fmtPct(x.p)).join(' · ')} → ${team1} ${fmtPct(state.pRating)}. ${en ? 'HLTV model' : 'Model z HLTV'} ${fmtPct(state.p1Model)}. ${en ? 'Backtest: hit 56.9% -> 61.0% (445-462 matches). H2H, form and ranking suggestions are not added: out of sample they made it worse.' : 'Backtest: trefa 56,9 % -> 61,0 % (445-462 zápasů). Návrhy z H2H, formy a rankingu se nepřičítají: mimo vzorek výsledek zhoršovaly.'}${state.implied ? (en ? ` vs market: betting the side where the rating was 5+ pp above the market returned ${'+'}12% on 162 past matches, 95% interval -12 to +35%: not proven, the market was more accurate overall.` : ` Proti trhu: sázky na stranu, kde bylo hodnocení o 5+ pb nad trhem, daly na 162 minulých zápasech ${'+'}12 %, 95% interval -12 až +35 %: neprokázané, trh byl celkově přesnější.`) : ''}`
+    const vv = state.entry && state.entry.vrs, vtxt = (x) => x ? '#' + x.rank : (en ? 'unranked' : 'mimo žebříček');
+    const vrsPart = vv ? ` VRS ${vtxt(vv.a)} vs ${vtxt(vv.b)}.` : '';
+    bn.textContent = state.probSource === 'vrs'
+      ? `📊 ${en ? 'From Valve Regional Standings' : 'Z Valve Regional Standings'}: ${team1} ${vtxt(vv.a)} (${vv.a.points}) vs ${team2} ${vtxt(vv.b)} (${vv.b.points}) → ${team1} ${fmtPct(state.pRating)}. ${en ? 'The bo3.gg rating is not available for this match. HLTV model' : 'Hodnocení bo3.gg pro tento zápas není k dispozici. Model z HLTV'} ${fmtPct(state.p1Model)}.`
+      : String(state.probSource).startsWith('bo3-rating')
+      ? `📊 ${en ? 'From the bo3.gg rating (team strength + map offset)' : 'Z hodnocení bo3.gg (síla týmu + korekce mapy)'}${state.probSource === 'bo3-rating+vrs' ? (en ? ' and VRS' : ' a VRS') : ''}: ${brr.maps.map(x => x.map + ' ' + fmtPct(x.p)).join(' · ')}.${vrsPart} → ${team1} ${fmtPct(state.pRating)}. ${en ? 'HLTV model' : 'Model z HLTV'} ${fmtPct(state.p1Model)}. ${en ? 'Backtest: hit 56.9% -> 61.0% (445-462 matches). H2H, form and ranking suggestions are not added: out of sample they made it worse.' : 'Backtest: trefa 56,9 % -> 61,0 % (445-462 zápasů). Návrhy z H2H, formy a rankingu se nepřičítají: mimo vzorek výsledek zhoršovaly.'}${state.implied ? (en ? ` vs market: betting the side where the rating was 5+ pp above the market returned ${'+'}12% on 162 past matches, 95% interval -12 to +35%: not proven, the market was more accurate overall.` : ` Proti trhu: sázky na stranu, kde bylo hodnocení o 5+ pb nad trhem, daly na 162 minulých zápasech ${'+'}12 %, 95% interval -12 až +35 %: neprokázané, trh byl celkově přesnější.`) : ''}`
       : state.bo3Applied
       ? `📊 ${en ? 'Combined with bo3.gg team rating' : 'Zkombinováno se sílou týmů z bo3.gg'}: ${en ? 'model' : 'model'} ${fmtPct(state.p1Model)} · ${en ? 'rating' : 'síla'} ${fmtPct(state.pBo3Elo)} → ${team1} ${fmtPct(p1)}. ${en ? 'Backtest: hit 56.5% -> 60.3% (474 matches); the market was still better.' : 'Backtest: trefa 56,5 % -> 60,3 % (474 zápasů), trh byl pořád lepší.'}`
       : '';
@@ -6393,6 +6409,7 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       bo3Auto: window._bo3Summary ? { ...window._bo3Summary, weight: BO3_OLD_WEIGHT, window: '3-6m' } : null,
       hltvOnly: window._bo3Compare || null,
       bo3Strength: window._bo3StrengthCur ? { ...window._bo3StrengthCur } : null,
+      vrs: window._vrsCur ? { ...window._vrsCur } : null,
       bo3Rating: window._bo3RatingCtx ? bo3RatingPredict(window._bo3RatingCtx.RT, window._bo3RatingCtx.idA, window._bo3RatingCtx.idB, prediction, format) : null,
       dataSource: (window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win) ? { t1: window._bo3Source.t1, t2: window._bo3Source.t2, months: window._bo3Source.months, at: window._bo3Source.at } : null,
       reasons:   reasons || [],
@@ -8414,6 +8431,29 @@ async function bo3Sync(opts = {}) {
   window._bo3Ratings = null;   // recompute on next use
   return { pages, added, complete: finished };
 }
+// ── v4.3 (step 4): Valve Regional Standings points (vrs.json, refreshed monthly by the data job) ─────
+// Backtest on 445 resolved BO3 (snapshot before each match): VRS alone log loss 0.665 / hit 60.9%;
+// rating + VRS 0.664. Weights below are the full-sample fit (rating 0.37 +- 0.12, VRS 0.25 +- 0.09; VRS alone 0.39).
+// Teams not in the list count as 900 points. VRS added nothing on top of the market.
+const VRS_W_RATING = 0.37, VRS_W_VRS = 0.25, VRS_W_ALONE = 0.39, VRS_FLOOR = 900;
+async function vrsLoad() {
+  if (window._vrs) return window._vrs;
+  try { const r = await fetch('/vrs.json', { cache: 'no-cache' }); if (r.ok) window._vrs = await r.json(); } catch (e) {}
+  return window._vrs || null;
+}
+function vrsFind(V, name) {
+  if (!V || !V.teams) return null;
+  const n = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!n) return null;
+  if (V.teams[n]) return { ...V.teams[n] };
+  const k = Object.keys(V.teams).find(x => n.length >= 4 && x.length >= 4 && (x.startsWith(n) || n.startsWith(x)));
+  return k ? { ...V.teams[k] } : null;
+}
+function vrsDiff(v) {
+  const a = v && v.a ? v.a.points : VRS_FLOOR, b = v && v.b ? v.b.points : VRS_FLOOR;
+  return (a - b) / 400 * Math.LN10;
+}
+
 function bo3MapKey(s) { const x = String(s || '').toLowerCase().replace(/^de_/, '').replace(/[^a-z0-9]/g, ''); return x === 'dustii' ? 'dust2' : x; }
 function bo3RatingsFromRows(rows) {
   const N = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -8516,6 +8556,7 @@ async function bo3PrefetchAndRerun(vd, key) {
       if (hasData && (!syncedAt || Date.now() - Date.parse(syncedAt) > 6 * 3600e3)) await bo3Sync({ budgetMs: 5000, maxPages: 15 });
       if (hasData) RT = await bo3GetRatings();
     } catch (eR) { console.warn('[CS2 Engine] bo3 ratings:', eR); }
+    try { await vrsLoad(); } catch (eV) {}
     let st1 = null, st2 = null;
     try { [st1, st2] = await Promise.race([Promise.all([bo3Strength(s1), bo3Strength(s2)]), timeout]); } catch (e2) { console.warn('[CS2 Engine] bo3 strength:', e2); }
     window._bo3Enrich = { key, ok: true, s1, s2, st1, st2, RT };
