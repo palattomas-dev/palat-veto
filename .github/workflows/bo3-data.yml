@@ -1,0 +1,34 @@
+name: bo3 data
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 */4 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/fetch_bo3.py"
+      - ".github/workflows/bo3-data.yml"
+permissions:
+  contents: write
+concurrency:
+  group: bo3-data
+  cancel-in-progress: false
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch matches and lineups from bo3.gg
+        run: python scripts/fetch_bo3.py
+      - name: Commit data
+        run: |
+          git config user.name "palat-veto-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git commit -m "bo3 data update [skip ci]"
+          for i in 1 2 3; do git pull --rebase origin main && git push && break; sleep 5; done
