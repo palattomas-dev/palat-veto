@@ -2756,6 +2756,7 @@ function runFullAnalysis(skipSave = false) {
   // Skipped for the demo (skipSave) and when the fields were already filled from bo3.gg by hand.
   let vetoDataHltv = null;
   window._bo3Summary = null;
+  window._bo3StrengthCur = null;
   const manualBo3 = window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win;
   if (vetoData && vetoData.teams && !skipSave && !manualBo3 && bo3AutoEnabled()) {
     const key = bo3EnrichKey(vetoData);
@@ -2768,7 +2769,10 @@ function runFullAnalysis(skipSave = false) {
       window._bo3Summary = bo3BlendInto(vetoData, window._bo3Enrich);
       const en = _lang === 'en', S = window._bo3Summary;
       const line = (side) => S[side].found ? `${S[side].name}: +${S[side].addedMaps} ${en ? 'older maps' : 'starších map'} (bo3.gg „${S[side].bo3Name}“, HLTV ${S[side].hltvMaps})` : `${S[side].name || side}: ${en ? 'not found on bo3.gg' : 'na bo3.gg nenalezen'}`;
-      bo3Say(`${en ? 'Added from bo3.gg (3-6 months ago, weight' : 'Přidáno z bo3.gg (před 3-6 měsíci, váha'} ${BO3_OLD_WEIGHT}):\n${line('t1')}\n${line('t2')}`);
+      const E = window._bo3Enrich;
+      window._bo3StrengthCur = (E.st1 && E.st2) ? { eloA: E.st1.elo, eloB: E.st2.elo, nA: E.st1.n, nB: E.st2.n, rankA: E.st1.rank, rankB: E.st2.rank } : null;
+      const stl = window._bo3StrengthCur ? `\n${en ? 'Team rating (bo3.gg, 180 days)' : 'Síla týmů (bo3.gg, 180 dní)'}: ${vetoData.teams[0]} ${Math.round(E.st1.elo)} (${E.st1.n} ${en ? 'matches' : 'zápasů'}${E.st1.rank ? ', #' + E.st1.rank : ''}), ${vetoData.teams[1]} ${Math.round(E.st2.elo)} (${E.st2.n} ${en ? 'matches' : 'zápasů'}${E.st2.rank ? ', #' + E.st2.rank : ''})` : '';
+      bo3Say(`${en ? 'Added from bo3.gg (3-6 months ago, weight' : 'Přidáno z bo3.gg (před 3-6 měsíci, váha'} ${BO3_OLD_WEIGHT}):\n${line('t1')}\n${line('t2')}${stl}`);
     } else {
       bo3Say((_lang === 'en' ? 'bo3.gg not reachable, analysed with HLTV data only: ' : 'bo3.gg nedostupné, analýza jen z dat HLTV: ') + window._bo3Enrich.err);
     }
@@ -2830,7 +2834,12 @@ function runFullAnalysis(skipSave = false) {
   // World ranking baseline — reuses lineupFlagT1/T2 (already fuzzy-matched
   // above), since ranking now lives in the same per-team object as
   // rosterChange/inactivity/recentForm. No second fuzzy-match pass needed.
-  const rankingAdjust = computeRankingAdjust(lineupFlagT1?.ranking, lineupFlagT2?.ranking);
+  let rankingAdjust = computeRankingAdjust(lineupFlagT1?.ranking, lineupFlagT2?.ranking);
+  // v4.2 (point 3): when HLTV gives no rank pair, use bo3.gg ranks (same formula, same cap).
+  if (!rankingAdjust && window._bo3StrengthCur && window._bo3StrengthCur.rankA && window._bo3StrengthCur.rankB) {
+    rankingAdjust = computeRankingAdjust({ rank: window._bo3StrengthCur.rankA }, { rank: window._bo3StrengthCur.rankB });
+    if (rankingAdjust) rankingAdjust.reason.source = 'bo3.gg';
+  }
 
   // Step 3: Build H2H map records
   const h2hEntries  = h2hData?.entries ?? [];
@@ -4414,7 +4423,19 @@ function computeProbAndEdge(entry, confOverrides, formAdjust, oddsT1, oddsT2) {
   const prob = calcMatchProb(fmt, entry.prediction, confOverrides);
 
   const rawP1 = prob.p1_match;
-  const p1 = Math.min(0.99, Math.max(0.01, rawP1 + formAdjust / 100));
+  let p1 = Math.min(0.99, Math.max(0.01, rawP1 + formAdjust / 100));
+  // v4.2 (point 2): combine with the bo3.gg team rating when both teams have enough matches (BO3 only,
+  // the weights were fitted on BO3). p1Model keeps the value before the combination.
+  const p1Model = p1;
+  let bo3Applied = false, pBo3Elo = null;
+  const bs = entry.bo3Strength;
+  if (fmt === 'BO3' && bs && bs.nA >= BO3_MIN_MATCHES && bs.nB >= BO3_MIN_MATCHES && isFinite(bs.eloA) && isFinite(bs.eloB)) {
+    const d = (bs.eloA - bs.eloB) / 400 * Math.LN10;
+    pBo3Elo = 1 / (1 + Math.exp(-d));
+    const z = BO3_W_MODEL * Math.log(p1 / (1 - p1)) + BO3_W_ELO * d;
+    p1 = Math.min(0.99, Math.max(0.01, 1 / (1 + Math.exp(-z))));
+    bo3Applied = true;
+  }
   const p2 = 1 - p1;
 
   let implied = null, edge1 = null, edge2 = null;
@@ -4425,7 +4446,7 @@ function computeProbAndEdge(entry, confOverrides, formAdjust, oddsT1, oddsT2) {
   }
 
   const p_decider = prob.p_decider ?? null;
-  return { fmt, prob, rawP1, p1, p2, implied, edge1, edge2, p_decider };
+  return { fmt, prob, rawP1, p1, p2, implied, edge1, edge2, p_decider, p1Model, bo3Applied, pBo3Elo };
 }
 
 /**
@@ -5355,6 +5376,8 @@ function buildProbSnapshot(entry, opts = {}) {
     },
     p1: r6(calc.p1),
     p2: r6(calc.p2),
+    p1Model: r6(calc.p1Model),
+    bo3: calc.bo3Applied ? { ...entry.bo3Strength, pElo: r6(calc.pBo3Elo), wModel: BO3_W_MODEL, wElo: BO3_W_ELO } : null,
     odds: hasOdds ? {
       t1: oddsT1, t2: oddsT2,
       source: 'hltv_median_paste',
@@ -5603,7 +5626,7 @@ function buildDetailHTML(entry, fmt, team1, team2, confOverrides, cached) {
       </div>`;
     } else {
       rankingNote = `<div style="font-family:var(--mono);font-size:10px;color:var(--cyan);margin-top:10px;padding-top:10px;border-top:1px solid var(--brd)">
-        🌐 ${_lang === 'en' ? 'World ranking' : 'World ranking'}: ${team1} #${r.rankA} vs ${team2} #${r.rankB} - ${_lang === 'en' ? 'gap too small to matter (0pp)' : 'rozdíl zanedbatelný (0pp)'}.
+        🌐 ${_lang === 'en' ? 'World ranking' : 'World ranking'}${r.source ? ' (' + r.source + ')' : ''}: ${team1} #${r.rankA} vs ${team2} #${r.rankB} - ${_lang === 'en' ? 'gap too small to matter (0pp)' : 'rozdíl zanedbatelný (0pp)'}.
       </div>`;
     }
   }
@@ -5774,6 +5797,7 @@ function buildDetailHTML(entry, fmt, team1, team2, confOverrides, cached) {
         <div class="prob-card-raw" id="praw-t2-${entry.id}" style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-top:6px"></div>
       </div>
     </div>
+    <div id="bo3note-${entry.id}" style="font-family:var(--mono);font-size:10px;color:var(--cyan);margin:-8px 0 18px"></div>
 
     <div class="odds-grid">
       <div class="odds-card">
@@ -5932,6 +5956,14 @@ function probRecalc(id) {
       valEl.textContent = sign + formAdjust + 'pp';
       valEl.style.color = formAdjust > 0 ? 'var(--green)' : formAdjust < 0 ? 'var(--accent)' : 'var(--text2)';
     }
+  }
+
+  const bn = document.getElementById(`bo3note-${id}`);
+  if (bn) {
+    const en = _lang === 'en';
+    bn.textContent = state.bo3Applied
+      ? `📊 ${en ? 'Combined with bo3.gg team rating' : 'Zkombinováno se sílou týmů z bo3.gg'}: ${en ? 'model' : 'model'} ${fmtPct(state.p1Model)} · ${en ? 'rating' : 'síla'} ${fmtPct(state.pBo3Elo)} → ${team1} ${fmtPct(p1)}. ${en ? 'Backtest: hit 56.5% -> 60.3% (474 matches); the market was still better.' : 'Backtest: trefa 56,5 % -> 60,3 % (474 zápasů), trh byl pořád lepší.'}`
+      : '';
   }
 
   // Match probability
@@ -6336,6 +6368,7 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       // tagged only while the Win % field still holds exactly what bo3Load filled in (a later HLTV paste clears the tag)
       bo3Auto: window._bo3Summary ? { ...window._bo3Summary, weight: BO3_OLD_WEIGHT, window: '3-6m' } : null,
       hltvOnly: window._bo3Compare || null,
+      bo3Strength: window._bo3StrengthCur ? { ...window._bo3StrengthCur } : null,
       dataSource: (window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win) ? { t1: window._bo3Source.t1, t2: window._bo3Source.t2, months: window._bo3Source.months, at: window._bo3Source.at } : null,
       reasons:   reasons || [],
       actual:    null,
@@ -8286,7 +8319,7 @@ async function bo3TeamStats(name, months, toMonths = 0) {
   const out = {};
   Object.keys(per).forEach(m => { const x = per[m]; out[m] = { wr: x.n ? Math.round(100 * x.w / x.n) : null, played: x.n, wins: x.w, fp: Math.min(100, Math.round(100 * x.p / ser)), fb: Math.min(100, Math.round(100 * x.b / ser)), ser: Math.round(ser) }; });
   const total = Object.values(per).reduce((a, x) => a + x.n, 0);
-  return { name, found: true, slug: team.slug, bo3Name: team.name, maps: out, total, picksKnown: sumP + sumB > 0 };
+  return { name, found: true, id: team.id, rank: team.rank || null, slug: team.slug, bo3Name: team.name, maps: out, total, picksKnown: sumP + sumB > 0 };
 }
 // Builds the three HLTV-format blocks from per-team map objects { wr, played, fp, fb, ser }.
 function bo3BuildBlocks(t1, t2, A, B, maps) {
@@ -8327,13 +8360,43 @@ async function bo3PrefetchAndRerun(vd, key) {
   const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000));
   try {
     const [s1, s2] = await Promise.race([Promise.all([bo3TeamStats(n1, BO3_FROM_MONTHS, BO3_TO_MONTHS), bo3TeamStats(n2, BO3_FROM_MONTHS, BO3_TO_MONTHS)]), timeout]);
-    window._bo3Enrich = { key, ok: true, s1, s2 };
+    let st1 = null, st2 = null;
+    try { [st1, st2] = await Promise.race([Promise.all([bo3Strength(s1), bo3Strength(s2)]), timeout]); } catch (e2) { console.warn('[CS2 Engine] bo3 strength:', e2); }
+    window._bo3Enrich = { key, ok: true, s1, s2, st1, st2 };
   } catch (e) {
     window._bo3Enrich = { key, ok: false, err: e.message };
   }
   window._bo3Busy = false;
   try { runFullAnalysis(false); } catch (e) { console.error('[CS2 Engine] rerun after bo3 failed:', e); }
 }
+// ── v4.2: team strength from bo3.gg match history (point 2) ─────────────────────────────────────
+// Rating over the team's own matches of the last 180 days, each opponent anchored by its bo3.gg rank
+// (unranked = 1380). Backtest on 474 resolved BO3 from history, out of sample (2-fold by time):
+// log loss model 0.687 -> model + rating 0.675, hit 56.5% -> 60.3%. The market is still better (0.633 on
+// its 262 matches vs 0.663). Weights below are the full-sample logistic fit; opponent ranks were current
+// ranks, a mild look-ahead in the backtest, so treat the gain as an upper estimate.
+const BO3_ELO_K = 32, BO3_ELO_DAYS = 180, BO3_MIN_MATCHES = 5, BO3_W_MODEL = 0.21, BO3_W_ELO = 0.73;
+function bo3RankElo(r) { return r ? 1500 + 120 * Math.log(200 / Math.min(r, 1000)) : 1380; }
+function bo3RaElo(matches, teamId, nowT) {
+  const list = (matches || []).filter(m => m.winner_team_id && m.start_date).map(m => ({ t: Date.parse(m.start_date), m }))
+    .filter(x => x.t < nowT && x.t >= nowT - BO3_ELO_DAYS * 864e5).sort((a, b) => a.t - b.t);
+  let v = 1500, n = 0;
+  list.forEach(({ m }) => {
+    const opp = m.team1_id === teamId ? m.team2 : m.team1;
+    const o = bo3RankElo(opp && opp.rank);
+    const e = 1 / (1 + Math.pow(10, (o - v) / 400));
+    v += BO3_ELO_K * ((m.winner_team_id === teamId ? 1 : 0) - e); n++;
+  });
+  return { v, n };
+}
+async function bo3Strength(S) {
+  if (!S || !S.found || !S.id) return null;
+  const j = await bo3Get('team-matches/' + S.id);
+  const arr = j.results || j.data || (Array.isArray(j) ? j : []);
+  const r = bo3RaElo(arr, S.id, Date.now());
+  return { elo: Math.round(r.v * 10) / 10, n: r.n, rank: S.rank || null };
+}
+
 // Mutates vetoData in place. Returns a short summary per team.
 function bo3BlendInto(vd, E) {
   const sum = {};
