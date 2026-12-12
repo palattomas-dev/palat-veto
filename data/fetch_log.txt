@@ -1,0 +1,2 @@
+2026-12-12T14:24:08+00:00 matches: since 2025-11-07, pages 159, added 15857, total 15857
+2026-12-12T14:37:00+00:00 lineups: fetched 1800 (empty 699), still missing 12836, stored 1800
