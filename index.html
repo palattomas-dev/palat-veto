@@ -4249,9 +4249,12 @@ function calcMatchProb(format, prediction, confOverrides) {
   if (fmt === 'BO1') {
     const map = prediction?.decider || prediction?.map1 || '?';
     const c = confOverrides[map] || { t1: 50, t2: 50 };
-    const p1 = normalizeP(c.t1, c.t2);
+    // Same cold-start guard as BO3 below: a literal 0 on one side means "no data on this map", not a certain loss.
+    const cold = c.t1 === 0 || c.t2 === 0;
+    const p1 = cold ? 0.5 : normalizeP(c.t1, c.t2);
     return {
       fmt, p1_match: p1, p2_match: 1 - p1,
+      coldStartMaps: cold ? [map] : [],
       maps: [{ name: map, p1, role: 'M1' }]
     };
   }
