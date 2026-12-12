@@ -8387,7 +8387,7 @@ function bo3BuildBlocks(t1, t2, A, B, maps) {
 // on the 255 with odds 0.654 vs market 0.628. The HLTV model added nothing on top (weight ~0), so when both teams
 // are rated the match probability comes from the rating, calibrated by BO3R_W (full-sample fit 0.53 +- 0.10).
 const BO3R = { K: 24, KM: 8, NNEW: 20, NEWMULT: 2, INIT: 1500, DAYS: 365, MIN_MAPS: 15 };
-const BO3R_W = 0.53;
+const BO3R_W = 0.58;   // refit after the map-winner fix (Dec 12): rating alone 0.58 +- 0.11, log loss 0.667 on 445 BO3
 // Step 5 (context): on all bo3.gg matches Jun-Dec 2026 the BO3 weight was stable around 0.5 (no gain from tier- or
 // strength-specific weights out of sample). BO1 with the predicted map: test Oct-Dec log loss 0.641 / hit 64% (379 BO1),
 // weight 0.78 (full fit). VRS was not tested on BO1, so BO1 uses the rating alone.
@@ -8445,7 +8445,7 @@ async function bo3Sync(opts = {}) {
 // Backtest on 445 resolved BO3 (snapshot before each match): VRS alone log loss 0.665 / hit 60.9%;
 // rating + VRS 0.664. Weights below are the full-sample fit (rating 0.37 +- 0.12, VRS 0.25 +- 0.09; VRS alone 0.39).
 // Teams not in the list count as 900 points. VRS added nothing on top of the market.
-const VRS_W_RATING = 0.37, VRS_W_VRS = 0.25, VRS_W_ALONE = 0.39, VRS_FLOOR = 900;
+const VRS_W_RATING = 0.42, VRS_W_VRS = 0.23,   /* refit after the map-winner fix: 0.42 +- 0.13, 0.23 +- 0.10, log loss 0.664 */ VRS_W_ALONE = 0.39, VRS_FLOOR = 900;
 async function vrsLoad() {
   if (window._vrs) return window._vrs;
   try { const r = await fetch('/vrs.json', { cache: 'no-cache' }); if (r.ok) window._vrs = await r.json(); } catch (e) {}
