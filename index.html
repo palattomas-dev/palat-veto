@@ -426,6 +426,7 @@ position:relative;overflow:hidden;
 <nav class="nav-tabs">
   <button class="tab-btn active" onclick="showTab('analyze')" data-i18n="tab-analyze">📊 ANALÝZA</button>
   <button class="tab-btn" onclick="showTab('history')" data-i18n="tab-history">📜 HISTORIE & ACCURACY</button>
+  <button class="tab-btn" onclick="showTab('scanner')" data-i18n="tab-scanner">🔎 SKENER TIPSPORT</button>
 </nav>
 
 <!-- ══ DEMO BANNER — pre-filled sample match for first-time visitors ══ -->
@@ -1238,6 +1239,20 @@ Team B
 
 </div><!-- #tab-history -->
 
+<!-- ══ TAB: SKENER TIPSPORT (v4.4) ══ -->
+<div id="tab-scanner" style="display:none">
+  <div class="v3-sec-hd"><div class="v3-sec-title" id="scan-title">Skener Tipsport proti férové ceně trhu</div></div>
+  <div class="v3-card-detail" id="scan-intro" style="margin:6px 0 12px"></div>
+  <textarea id="scan-raw" rows="8" style="width:100%;background:var(--bg);border:1px solid var(--brd2);border-radius:8px;padding:10px 12px;color:var(--text);font-family:var(--mono);font-size:11px;outline:none" oninput="scanParse()"></textarea>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0">
+    <button class="v3-export-btn" id="scan-btn" style="font-size:11px;padding:8px 14px" onclick="scanRun()"></button>
+    <label style="font-family:var(--mono);font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center"><input type="checkbox" id="scan-force"> <span id="scan-force-lbl"></span></label>
+    <span id="scan-quota" style="font-family:var(--mono);font-size:10px;color:var(--text3)"></span>
+  </div>
+  <div id="scan-msg" style="font-family:var(--mono);font-size:11px;color:var(--text2);margin-bottom:8px"></div>
+  <div id="scan-table" style="overflow-x:auto"></div>
+</div><!-- #tab-scanner -->
+
 <!-- ══ DETAIL MODAL ══ -->
 <div id="detail-modal" class="modal-overlay" style="display:none" onclick="closeModal(event)">
   <div class="modal-box" onclick="event.stopPropagation()">
@@ -1303,6 +1318,7 @@ const TRANSLATIONS = {
     'fp-team-b':      '🔴 Tým B',
     'tab-analyze':    '📊 ANALÝZA',
     'tab-history':    '📜 HISTORIE & ACCURACY',
+    'tab-scanner':    '🔎 SKENER TIPSPORT',
     'bo3-title': 'Doplnit data z bo3.gg', 'bo3-hint': 'PRO TÝMY, KTERÉ HLTV NEMÁ NEBO MAJÍ MÁLO MAP', 'bo3-t1': 'Tým 1', 'bo3-t2': 'Tým 2', 'bo3-period': 'Období',
     'bo3-fill': 'Doplnit jen tým bez dat', 'bo3-replace': 'Nahradit vše daty z bo3.gg',
     'bo3-auto': 'Při analýze automaticky přidat starší zápasy z bo3.gg (před 3-6 měsíci)',
@@ -1448,6 +1464,7 @@ const TRANSLATIONS = {
     'fp-team-b':      '🔴 Team B',
     'tab-analyze':    '📊 ANALYSIS',
     'tab-history':    '📜 HISTORY & ACCURACY',
+    'tab-scanner':    '🔎 TIPSPORT SCANNER',
     'bo3-title': 'Fill in data from bo3.gg', 'bo3-hint': 'FOR TEAMS HLTV DOES NOT COVER OR WITH FEW MAPS', 'bo3-t1': 'Team 1', 'bo3-t2': 'Team 2', 'bo3-period': 'Period',
     'bo3-fill': 'Fill only the team without data', 'bo3-replace': 'Replace all with bo3.gg data',
     'bo3-auto': 'Automatically add older matches from bo3.gg during the analysis (3-6 months ago)',
@@ -6099,6 +6116,168 @@ function probRecalc(id) {
   try { sharpRender(id, state); } catch (e) { console.error('sharpRender', e); }
 }
 
+// ── v4.4: Tipsport scanner ─────────────────────────────────────────────────────────────────────
+// Paste the Tipsport e-sports list (league header "X, Counter Strike", then "A - B", "Zajtra | 15:00lepšie z 3 máp",
+// "+N", odds A, odds B). Each CS2 match is matched to an OddsPapi fixture; EV = Tipsport odds x vig-free market
+// probability - 1 (Pinnacle when listed, else the median of all books). Fixture odds are cached locally for 20 min
+// (plus 3 min in the Worker) so a re-scan costs no quota.
+const SCAN_CACHE_KEY = 'vp_scan_cache_v1', SCAN_LAST_KEY = 'vp_scan_last_v1', SCAN_TTL = 20 * 60 * 1000;
+let _scanRows = [];
+function scanInit() {
+  const en = _lang === 'en';
+  const set = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
+  set('scan-title', en ? 'Tipsport scanner vs fair market price' : 'Skener Tipsport proti férové ceně trhu');
+  set('scan-intro', en
+    ? 'Paste the Tipsport e-sports list (or the Counter Strike part). Each CS2 match gets the vig-free market price from OddsPapi (Pinnacle if listed, otherwise the median of all books) and the EV of the Tipsport odds against it. One match = 1 API call; results are cached for 20 minutes.'
+    : 'Vlož výpis e-sportů z Tipsportu (nebo jen část Counter Strike). Ke každému zápasu CS2 se načte férová cena trhu z OddsPapi (Pinnacle, pokud ho vypisuje, jinak medián všech sázkovek) a EV kurzu Tipsportu proti ní. Jeden zápas = 1 volání API; výsledky se 20 minut cachují.');
+  set('scan-force-lbl', en ? 'refresh (ignore cache)' : 'obnovit (ignorovat cache)');
+  const ta = document.getElementById('scan-raw');
+  if (ta) ta.placeholder = en ? 'Paste from tipsport.sk/kurzy/e-sporty...' : 'Vlož z tipsport.sk/kurzy/e-sporty...';
+  if (ta && !ta.value) { try { const last = JSON.parse(localStorage.getItem(SCAN_LAST_KEY) || 'null'); if (last && last.raw) ta.value = last.raw; } catch (e) {} }
+  scanParse();
+  scanQuota();
+  try { const last = JSON.parse(localStorage.getItem(SCAN_LAST_KEY) || 'null'); if (last && last.rows && !document.getElementById('scan-table').innerHTML) { _scanRows = last.rows; scanRender(last.at); } } catch (e) {}
+}
+async function scanQuota() {
+  const el = document.getElementById('scan-quota'); if (!el) return;
+  try {
+    const q = await fetch('/odds/account').then(r => r.json());
+    if (q && q.limit != null) el.textContent = `OddsPapi: ${q.used} / ${q.limit}` + (_lang === 'en' ? ' calls this month' : ' volání tento měsíc');
+  } catch (e) { /* offline or local file */ }
+}
+function scanParseText(raw) {
+  const L = _stripMd(raw).split(/\r?\n/).map(x => x.replace(/\t/g, ' ').trim()).filter(Boolean);
+  const dec = (x) => /^\d{1,3}[.,]\d{2}$/.test(x || '') ? parseFloat(x.replace(',', '.')) : null;
+  const timeRe = /(dnes|dnešok|zajtra|zítra|\d{1,2}\.\s?\d{1,2}\.\s?\d{4})\s*\|\s*(\d{1,2}):(\d{2})\s*(?:lep\S*\s+z\s+(\d)\s*m)?/i;
+  const now = new Date(), iso = (d) => `${d.getFullYear()}-${_pad2(d.getMonth() + 1)}-${_pad2(d.getDate())}`;
+  const out = []; let league = '', sport = '';
+  for (let i = 0; i < L.length; i++) {
+    const hm = L[i].match(/^(.+?),\s*(Counter Strike(?: 1v1)?|Dota 2|Valorant|Starcraft 2|Call of Duty|League of Legends)$/i);
+    if (hm) { league = hm[1].trim(); sport = hm[2]; continue; }
+    if (!/^counter strike$/i.test(sport)) continue;
+    const tm = (L[i + 1] || '').match(timeRe);
+    const pm = L[i].match(/^(.+?)\s+-\s+(.+?)(\d+\s*tiket\S*)?$/i);
+    if (!pm || !tm) continue;
+    let j = i + 2;
+    if (/^\+\d+$/.test(L[j] || '')) j++;
+    const a = dec(L[j]), b = dec(L[j + 1]);
+    if (!a || !b) continue;
+    const day = tm[1].toLowerCase(); let date = null, dm;
+    if (/^dnes|^dnešok/.test(day)) date = iso(now);
+    else if (/^zajtra|^zítra/.test(day)) { const d = new Date(now); d.setDate(d.getDate() + 1); date = iso(d); }
+    else if ((dm = day.match(/(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})/))) date = `${dm[3]}-${_pad2(+dm[2])}-${_pad2(+dm[1])}`;
+    out.push({ a: pm[1].trim(), b: pm[2].trim(), ticket: !!pm[3], league, date, time: `${_pad2(+tm[2])}:${tm[3]}`, fmt: tm[4] ? 'BO' + tm[4] : '', oa: a, ob: b });
+    i = j + 1;
+  }
+  return out;
+}
+function scanParse() {
+  const raw = document.getElementById('scan-raw')?.value || '';
+  const rows = scanParseText(raw);
+  const en = _lang === 'en';
+  const btn = document.getElementById('scan-btn');
+  if (btn) btn.textContent = rows.length ? (en ? `Scan ${rows.length} matches` : `Skenovat ${rows.length} zápasů`) : (en ? 'Scan' : 'Skenovat');
+  const msg = document.getElementById('scan-msg');
+  if (msg && raw.trim()) msg.textContent = rows.length ? (en ? `Recognised ${rows.length} CS2 matches with odds.` : `Rozpoznáno ${rows.length} zápasů CS2 s kurzy.`) : (en ? 'No CS2 matches with odds recognised.' : 'Nerozpoznán žádný zápas CS2 s kurzy.');
+  return rows;
+}
+function scanCacheGet(id) { try { const c = JSON.parse(localStorage.getItem(SCAN_CACHE_KEY) || '{}'); const x = c[id]; return x && Date.now() - x.at < SCAN_TTL ? x.d : null; } catch (e) { return null; } }
+function scanCachePut(id, d) {
+  try { const c = JSON.parse(localStorage.getItem(SCAN_CACHE_KEY) || '{}'); c[id] = { at: Date.now(), d };
+    for (const k of Object.keys(c)) if (Date.now() - c[k].at > 6 * 3600000) delete c[k];
+    localStorage.setItem(SCAN_CACHE_KEY, JSON.stringify(c)); } catch (e) {}
+}
+async function scanRun() {
+  const en = _lang === 'en';
+  const msg = (t) => { const m = document.getElementById('scan-msg'); if (m) m.textContent = t; };
+  const rows = scanParse();
+  if (!rows.length) return;
+  const force = document.getElementById('scan-force')?.checked;
+  const raw = document.getElementById('scan-raw').value;
+  const dates = rows.map(r => r.date).filter(Boolean).sort();
+  const d0 = new Date((dates[0] || new Date().toISOString().slice(0, 10)) + 'T00:00:00'); d0.setDate(d0.getDate() - 1);
+  const d1 = new Date((dates[dates.length - 1] || new Date().toISOString().slice(0, 10)) + 'T00:00:00'); d1.setDate(d1.getDate() + 1);
+  const isoD = (d) => `${d.getFullYear()}-${_pad2(d.getMonth() + 1)}-${_pad2(d.getDate())}`;
+  msg(en ? 'Loading the OddsPapi fixture list...' : 'Načítám seznam zápasů z OddsPapi...');
+  let fx;
+  try { fx = await fetch(`/odds/fixtures?from=${isoD(d0)}&to=${isoD(d1)}`).then(r => r.json()); }
+  catch (e) { msg((en ? 'Error: ' : 'Chyba: ') + e.message); return; }
+  if (fx.error) { msg('OddsPapi: ' + fx.error); return; }
+  const F = fx.fixtures || [];
+  const hist = loadHistoryArr();
+  const result = [];
+  let calls = 0, n = 0;
+  for (const r of rows) {
+    n++;
+    const t0 = r.date ? new Date(`${r.date}T${r.time || '12:00'}:00`) : null;
+    const cands = F.filter(f => (sharpSame(f.t1, r.a) && sharpSame(f.t2, r.b)) || (sharpSame(f.t1, r.b) && sharpSame(f.t2, r.a)))
+      .filter(f => !t0 || Math.abs(new Date(f.start) - t0) < 36 * 3600000)
+      .sort((x, y) => (t0 ? Math.abs(new Date(x.start) - t0) - Math.abs(new Date(y.start) - t0) : 0));
+    const f = cands[0];
+    const row = { ...r, fixture: f ? f.id : null, pinnacle: f ? f.pinnacle : false, tour: f ? f.tour : null };
+    // model probability from a pending history entry of the same match, oriented to Tipsport team A
+    const he = hist.find(e => e.status === 'PENDING' && e.snapshot && e.snapshot.p1 != null &&
+      ((sharpSame(e.team1, r.a) && sharpSame(e.team2, r.b)) || (sharpSame(e.team1, r.b) && sharpSame(e.team2, r.a))));
+    if (he) row.model = sharpSame(he.team1, r.a) ? he.snapshot.p1 : 1 - he.snapshot.p1;
+    if (f && f.hasOdds) {
+      let d = force ? null : scanCacheGet(f.id);
+      if (!d) {
+        msg((en ? 'Loading odds ' : 'Načítám kurzy ') + `${n}/${rows.length}: ${r.a} - ${r.b}`);
+        try { d = await fetch(`/odds/fixture/${f.id}`).then(x => x.json()); } catch (e) { d = { error: e.message }; }
+        if (!d.cached) calls++;
+        if (!d.error) scanCachePut(f.id, d);
+      }
+      if (d && !d.error && d.markets && d.markets.winner) {
+        const mk = d.markets.winner, flip = !sharpSame(f.t1, r.a);
+        const pin = mk.sharp && mk.sharp.pinnacle;
+        let p = pin ? pin.p1 : mk.p1Median;
+        if (flip) p = 1 - p;
+        row.pa = p; row.src = pin ? 'Pinnacle' : (en ? 'median ' : 'medián ') + mk.n;
+        row.bestA = flip ? mk.best2 : mk.best1; row.bestB = flip ? mk.best1 : mk.best2;
+        row.evA = r.oa * p - 1; row.evB = r.ob * (1 - p) - 1;
+      } else row.err = d && d.error ? d.error : (en ? 'no winner market' : 'bez trhu na vítěze');
+    } else row.err = f ? (en ? 'no odds yet' : 'zatím bez kurzů') : (en ? 'not on OddsPapi' : 'není na OddsPapi');
+    row.margin = 1 / r.oa + 1 / r.ob - 1;
+    result.push(row);
+  }
+  _scanRows = result;
+  const at = new Date().toISOString();
+  try { localStorage.setItem(SCAN_LAST_KEY, JSON.stringify({ at, raw, rows: result })); } catch (e) {}
+  const priced = result.filter(x => x.pa != null).length;
+  msg(en ? `Done: ${priced}/${result.length} matches priced, ${calls} new API calls.` : `Hotovo: ${priced}/${result.length} zápasů s férovou cenou, ${calls} nových volání API.`);
+  scanRender(at);
+  scanQuota();
+}
+function scanRender(at) {
+  const el = document.getElementById('scan-table'); if (!el) return;
+  const en = _lang === 'en';
+  const pct = (x) => x == null ? '' : (x * 100).toFixed(1) + '%';
+  const evc = (x) => x == null ? '' : `<span style="color:${x >= 0.03 ? 'var(--green)' : x > 0 ? 'var(--text)' : 'var(--text3)'};font-weight:${x >= 0.03 ? 700 : 400}">${x > 0 ? '+' : ''}${(x * 100).toFixed(1)}%</span>`;
+  const rows = _scanRows.slice().sort((x, y) => Math.max(y.evA ?? -9, y.evB ?? -9) - Math.max(x.evA ?? -9, x.evB ?? -9));
+  const th = (t) => `<th style="text-align:left;padding:6px 8px;color:var(--text3);font-weight:400;border-bottom:1px solid var(--brd);white-space:nowrap">${t}</th>`;
+  let h = `<table style="border-collapse:collapse;width:100%;font-family:var(--mono);font-size:11px"><thead><tr>
+    ${th(en ? 'Match' : 'Zápas')}${th(en ? 'Start' : 'Start')}${th('Tipsport')}${th(en ? 'Fair (market)' : 'Férově (trh)')}${th('EV A')}${th('EV B')}${th(en ? 'Margin' : 'Marže')}${th(en ? 'Model A' : 'Model A')}${th(en ? 'Source' : 'Zdroj')}</tr></thead><tbody>`;
+  for (const r of rows) {
+    const fair = r.pa != null ? `${(1 / r.pa).toFixed(2)} / ${(1 / (1 - r.pa)).toFixed(2)}` : `<span style="color:var(--text3)">${r.err || ''}</span>`;
+    const gap = (r.model != null && r.pa != null) ? ` <span style="color:${Math.abs(r.model - r.pa) >= 0.08 ? 'var(--orange,#f0a020)' : 'var(--text3)'}">(${r.model - r.pa > 0 ? '+' : ''}${((r.model - r.pa) * 100).toFixed(0)} pp)</span>` : '';
+    h += `<tr style="border-bottom:1px solid var(--brd)">
+      <td style="padding:5px 8px">${r.ticket ? '🎫 ' : ''}<strong>${r.a}</strong> - ${r.b}<div style="color:var(--text3);font-size:10px">${r.league}${r.fmt ? ' · ' + r.fmt : ''}</div></td>
+      <td style="padding:5px 8px;white-space:nowrap">${r.date ? r.date.slice(8, 10) + '.' + r.date.slice(5, 7) + '.' : ''} ${r.time || ''}</td>
+      <td style="padding:5px 8px;white-space:nowrap">${r.oa.toFixed(2)} / ${r.ob.toFixed(2)}</td>
+      <td style="padding:5px 8px;white-space:nowrap">${fair}${r.pa != null ? `<div style="color:var(--text3);font-size:10px">A ${pct(r.pa)}</div>` : ''}</td>
+      <td style="padding:5px 8px">${evc(r.evA)}</td><td style="padding:5px 8px">${evc(r.evB)}</td>
+      <td style="padding:5px 8px;color:var(--text3)">${pct(r.margin)}</td>
+      <td style="padding:5px 8px;white-space:nowrap">${r.model != null ? pct(r.model) + gap : ''}</td>
+      <td style="padding:5px 8px;color:var(--text3);white-space:nowrap">${r.src || ''}</td></tr>`;
+  }
+  h += '</tbody></table>';
+  const when = at ? new Date(at).toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  h += `<div class="v3-card-detail" style="margin-top:8px;color:var(--text3)">${en
+    ? `Scanned ${when}. EV = Tipsport odds x vig-free market probability - 1. Green = +3% or more. Market prices move, so re-scan close to the bet. 🎫 = you already have a ticket. Model A = frozen probability from a pending analysis of the same match (gap to the market in pp); in the backtest against Pinnacle the model had no edge, so the market column is the reference.`
+    : `Skenováno ${when}. EV = kurz Tipsportu x férová pravděpodobnost trhu - 1. Zeleně = +3 % a víc. Ceny trhu se hýbou, před sázkou skenuj znovu. 🎫 = na zápas už máš tiket. Model A = zmrazená pravděpodobnost z nevyhodnocené analýzy stejného zápasu (rozdíl proti trhu v pb); v backtestu proti Pinnacle model edge neměl, referencí je sloupec trhu.`}</div>`;
+  el.innerHTML = h;
+}
+
 // ── v4.4: sharp market reference via OddsPapi (Worker /odds/*) ────────────────────────────────────
 // entry.sharpMarket = { fixtureId, fetchedAt, flip, tour, pinnacle, markets: {winner|map1|map2|map3|maps25: {n, p1Median, sharp{}}} }
 // p1 values are stored oriented to entry.team1. Reference = Pinnacle when listed, else the median of all
@@ -7542,10 +7721,13 @@ function vetoHistDelete(id) {
 }
 
 function showTab(tabId, event) {
-  const onHistory = tabId === 'history';
+  const onHistory = tabId === 'history', onScanner = tabId === 'scanner';
 
-  document.getElementById('analyze-section').style.display = onHistory ? 'none' : 'block';
+  document.getElementById('analyze-section').style.display = (onHistory || onScanner) ? 'none' : 'block';
   document.getElementById('tab-history').style.display     = onHistory ? 'block' : 'none';
+  const sc = document.getElementById('tab-scanner');
+  if (sc) sc.style.display = onScanner ? 'block' : 'none';
+  if (onScanner) { try { scanInit(); } catch (e) { console.error('scanInit', e); } }
 
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   const btn = event?.currentTarget || document.querySelector(`.tab-btn[onclick*="'${tabId}'"]`);
@@ -8604,7 +8786,7 @@ Object.assign(window, {
   generateInstagram, showConfirmDialog,
   toggleBO5Fields, loadSampleMatch, dismissSampleBanner,
   importLegacyReports, backfillSnapshots, renderMapCountPreview, showResTab,
-  matchStartHint, parseMatchStartInput, clvSave, sharpFetch, riToggle, riPreview, riApply, riSel, riModeChange, riCheckAll,
+  matchStartHint, parseMatchStartInput, clvSave, sharpFetch, scanRun, scanParse, riToggle, riPreview, riApply, riSel, riModeChange, riCheckAll,
 });
 
 // ── v4.2: bo3.gg as a second data source (via the Worker proxy at /bo3/...) ─────────────────────
@@ -9003,6 +9185,7 @@ function migrateVetoOrder() {
   try {
     document.getElementById('analyze-section').style.display = 'none';
     document.getElementById('tab-history').style.display     = 'none';
+    const scn = document.getElementById('tab-scanner'); if (scn) scn.style.display = 'none';
     showTab('analyze');
   } catch(e) { console.error('init tabs', e); }
   try { window._vetoOrderMigration = migrateVetoOrder(); } catch(e) { console.error('init veto order', e); }

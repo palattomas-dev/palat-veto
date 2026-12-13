@@ -150,6 +150,16 @@ async function handleOdds(request, url, env, ctx) {
   if (!key) return json({ error: 'no key', hint: 'set the ODDSPAPI_KEY secret on the palat-veto Worker' }, 503);
   const p = url.pathname.slice(6);
   let m;
+  if (p === 'account') {
+    // /v4/account never uses quota; only the two counters leave the Worker (the response also carries the key).
+    let up;
+    try { up = await fetch(`${OP_BASE}/account?apiKey=${encodeURIComponent(key)}`, { headers: { 'Accept': 'application/json' } }); }
+    catch (e) { return json({ error: 'upstream unreachable' }, 502); }
+    if (!up.ok) return json({ error: 'upstream ' + up.status }, up.status);
+    const d = await up.json();
+    const sub = (d.subscriptions || []).find(x => x.is_active) || (d.subscriptions || [])[0] || {};
+    return json({ limit: sub.request_limit ?? null, used: sub.request_count ?? null });
+  }
   if (p === 'fixtures') {
     const from = url.searchParams.get('from') || '', to = url.searchParams.get('to') || '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return json({ error: 'bad dates' }, 400);
