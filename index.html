@@ -5849,6 +5849,7 @@ function buildDetailHTML(entry, fmt, team1, team2, confOverrides, cached) {
       </div>
     </div>
     ${marketOddsNote}
+    <div id="sharp-${entry.id}">${sharpBoxHTML(entry)}</div>
 
     <div class="results-grid">
       <div class="result-card">
@@ -6095,6 +6096,111 @@ function probRecalc(id) {
   }
 
   probUpdateFrozenNote(entry, state);
+  try { sharpRender(id, state); } catch (e) { console.error('sharpRender', e); }
+}
+
+// ── v4.4: sharp market reference via OddsPapi (Worker /odds/*) ────────────────────────────────────
+// entry.sharpMarket = { fixtureId, fetchedAt, flip, tour, pinnacle, markets: {winner|map1|map2|map3|maps25: {n, p1Median, sharp{}}} }
+// p1 values are stored oriented to entry.team1. Reference = Pinnacle when listed, else the median of all
+// bookmakers' vig-free prices (Polymarket/Kalshi shown beside it). Not part of the model probability.
+function sharpNorm(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\b(esports?|gaming|team|fc|club|e-?sports)\b/g, '').replace(/[^a-z0-9]/g, '');
+}
+function sharpSame(a, b) { a = sharpNorm(a); b = sharpNorm(b); return !!a && !!b && (a === b || (Math.min(a.length, b.length) >= 3 && (a.includes(b) || b.includes(a)))); }
+function sharpRef(mk) {
+  if (!mk) return null;
+  const pin = mk.sharp && mk.sharp.pinnacle;
+  if (pin) return { p1: pin.p1, src: 'Pinnacle' };
+  return { p1: mk.p1Median, src: (_lang === 'en' ? 'median of ' : 'medián ') + mk.n + (_lang === 'en' ? ' books' : ' sázkovek') };
+}
+async function sharpFetch(id) {
+  const en = _lang === 'en';
+  const box = document.getElementById(`sharp-${id}`);
+  const say = (t) => { const m = document.getElementById(`sharp-msg-${id}`); if (m) m.textContent = t; };
+  try {
+    const h = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+    const e = h.find(x => x.id === id);
+    if (!e) return;
+    say(en ? 'Looking up the fixture...' : 'Hledám zápas...');
+    const base = e.matchStart ? new Date(e.matchStart) : new Date();
+    const d0 = new Date(Math.max(Date.now(), base.getTime()) - 86400000), d1 = new Date(Math.max(Date.now(), base.getTime()) + 3 * 86400000);
+    const iso = (d) => d.toISOString().slice(0, 10);
+    const fr = await fetch(`/odds/fixtures?from=${iso(d0)}&to=${iso(d1)}`).then(r => r.json());
+    if (fr.error) { say(fr.error === 'no key' ? (en ? 'OddsPapi key is not set on the Worker yet.' : 'Klíč OddsPapi zatím není nastavený ve Workeru.') : 'OddsPapi: ' + fr.error); return; }
+    const cands = (fr.fixtures || []).filter(f => (sharpSame(f.t1, e.team1) && sharpSame(f.t2, e.team2)) || (sharpSame(f.t1, e.team2) && sharpSame(f.t2, e.team1)));
+    cands.sort((a, b) => (a.status === 'Upcoming' ? 0 : 1) - (b.status === 'Upcoming' ? 0 : 1) || Math.abs(new Date(a.start) - base) - Math.abs(new Date(b.start) - base));
+    const f = cands[0];
+    if (!f) { say(en ? 'Match not found on OddsPapi (next 3 days).' : 'Zápas na OddsPapi nenalezen (příští 3 dny).'); return; }
+    if (!f.hasOdds) { say(en ? `Found (${f.tour}), but no odds listed yet.` : `Nalezeno (${f.tour}), ale zatím bez kurzů.`); return; }
+    say(en ? 'Loading odds...' : 'Načítám kurzy...');
+    const od = await fetch(`/odds/fixture/${f.id}`).then(r => r.json());
+    if (od.error) { say('OddsPapi: ' + od.error); return; }
+    const flip = !sharpSame(f.t1, e.team1);
+    const markets = {};
+    for (const [k, mk] of Object.entries(od.markets || {})) {
+      const fl = (x) => flip ? 1 - x : x;
+      const sharp = {};
+      for (const [b, v] of Object.entries(mk.sharp || {})) sharp[b] = { p1: fl(v.p1), odds1: flip ? v.odds2 : v.odds1, odds2: flip ? v.odds1 : v.odds2 };
+      markets[k] = { n: mk.n, p1Median: k === 'maps25' ? mk.p1Median : fl(mk.p1Median), sharp, best1: flip && k !== 'maps25' ? mk.best2 : mk.best1, best2: flip && k !== 'maps25' ? mk.best1 : mk.best2 };
+    }
+    e.sharpMarket = { fixtureId: f.id, fetchedAt: new Date().toISOString(), start: f.start, flip, tour: f.tour, pinnacle: f.pinnacle, markets };
+    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h));
+    if (box) box.innerHTML = sharpBoxHTML(e);
+    probRecalc(id);
+  } catch (err) { console.error('sharpFetch', err); say((en ? 'Error: ' : 'Chyba: ') + err.message); }
+}
+function sharpBoxHTML(entry) {
+  const en = _lang === 'en';
+  const sm = entry.sharpMarket;
+  const when = sm ? new Date(sm.fetchedAt).toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  return `<div style="margin-top:12px;padding:12px 14px;border:1px solid var(--brd2);border-radius:8px;background:rgba(0,212,255,.03)">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div style="font-family:var(--mono);font-size:10px;color:var(--cyan);letter-spacing:2px">📡 ${en ? 'SHARP MARKET (ODDSPAPI)' : 'OSTRÝ TRH (ODDSPAPI)'}</div>
+      <button onclick="sharpFetch(${entry.id})" style="background:transparent;color:var(--cyan);border:1px solid var(--cyan);border-radius:6px;padding:5px 12px;font-family:var(--sans);font-size:11px;font-weight:700;cursor:pointer">${sm ? (en ? 'Refresh' : 'Obnovit') : (en ? 'Load market' : 'Načíst trh')}</button>
+    </div>
+    <div id="sharp-body-${entry.id}" style="margin-top:8px"></div>
+    <div id="sharp-msg-${entry.id}" style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-top:6px">${sm
+      ? `${sm.tour || ''} \u00b7 ${en ? 'loaded' : 'načteno'} ${when}${sm.pinnacle ? '' : (en ? ' \u00b7 Pinnacle does not list this match' : ' \u00b7 Pinnacle tento zápas nevypisuje')}`
+      : (en ? 'Vig-free market price from OddsPapi (Pinnacle if listed, otherwise the median of all books). One load uses 1-2 API calls.' : 'Férová cena trhu z OddsPapi (Pinnacle, pokud zápas vypisuje, jinak medián všech sázkovek). Jedno načtení = 1-2 volání API.')}</div>
+  </div>`;
+}
+function sharpRender(id, state) {
+  const el = document.getElementById(`sharp-body-${id}`);
+  if (!el) return;
+  let e = state.entry;
+  try { const fresh = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]').find(x => x.id === id); if (fresh) e = fresh; } catch (_) { /* keep state.entry */ }
+  const sm = e && e.sharpMarket;
+  if (!sm || !sm.markets) { el.innerHTML = ''; return; }
+  const en = _lang === 'en';
+  const t1 = state.team1, t2 = state.team2;
+  const pct = (x) => x == null ? '\u2014' : (x * 100).toFixed(1) + '%';
+  const ev = (odds, p) => (odds > 1 && p != null) ? odds * p - 1 : null;
+  const evTxt = (x) => x == null ? '' : `<span style="color:${x > 0 ? 'var(--green)' : 'var(--red)'}">${x > 0 ? '+' : ''}${(x * 100).toFixed(1)}%</span>`;
+  const o1 = parseFloat(document.getElementById(`odds-${id}-t1`)?.value), o2 = parseFloat(document.getElementById(`odds-${id}-t2`)?.value);
+  const row = (label, mk, model, k1, k2, n1, n2) => {
+    const r = sharpRef(mk);
+    if (!r) return '';
+    const sh = Object.entries(mk.sharp || {}).filter(([b]) => b !== 'pinnacle').map(([b, v]) => `${b} ${pct(v.p1)}`).join(' \u00b7 ');
+    const e1 = ev(k1, r.p1), e2 = ev(k2, 1 - r.p1);
+    return `<tr><td style="padding:3px 8px 3px 0;color:var(--text2)">${label}</td>
+      <td style="padding:3px 8px"><strong>${n1} ${pct(r.p1)}</strong> <span style="color:var(--text3)">(${r.src}${sh ? ' \u00b7 ' + sh : ''})</span></td>
+      <td style="padding:3px 8px">${model != null ? (en ? 'model ' : 'model ') + pct(model) + ` <span style="color:${Math.abs(model - r.p1) >= 0.08 ? 'var(--orange,#f0a020)' : 'var(--text3)'}">(${model - r.p1 > 0 ? '+' : ''}${((model - r.p1) * 100).toFixed(1)} pp)</span>` : ''}</td>
+      <td style="padding:3px 0 3px 8px">${(e1 != null || e2 != null) ? `Tipsport ${n1} ${evTxt(e1)} \u00b7 ${n2} ${evTxt(e2)}` : ''}</td></tr>`;
+  };
+  const M = sm.markets;
+  const pm = (name) => { const m = state.prob && state.prob.maps && state.prob.maps.find(x => x.name === name); return m ? m.p1 : null; };
+  const mapNames = (state.prob && state.prob.maps || []).map(m => m.name);
+  let html = '<table style="border-collapse:collapse;font-family:var(--mono);font-size:11px;width:100%">';
+  html += row(en ? 'Match' : 'Zápas', M.winner, state.p1, o1, o2, t1, t2);
+  if (M.map1) html += row((en ? 'Map 1' : '1. mapa') + (mapNames[0] ? ' (' + mapNames[0] + ')' : ''), M.map1, pm(mapNames[0]), null, null, t1, t2);
+  if (M.map2) html += row((en ? 'Map 2' : '2. mapa') + (mapNames[1] ? ' (' + mapNames[1] + ')' : ''), M.map2, pm(mapNames[1]), null, null, t1, t2);
+  if (M.maps25) { const r = sharpRef(M.maps25); html += `<tr><td style="padding:3px 8px 3px 0;color:var(--text2)">${en ? 'Maps over 2.5' : 'Mapy nad 2,5'}</td><td style="padding:3px 8px"><strong>${pct(r.p1)}</strong> <span style="color:var(--text3)">(${r.src})</span></td><td></td><td></td></tr>`; }
+  html += '</table>';
+  html += `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-top:6px">${en
+    ? 'Tipsport EV here = your odds above x market vig-free probability - 1: value against the market, independent of the model. Gap of 8+ pp between model and market is highlighted; historically the market was the more accurate side.'
+    : 'Tipsport EV tady = tvůj kurz výše x férová pravděpodobnost trhu - 1: value proti trhu, nezávisle na modelu. Rozdíl modelu a trhu od 8 pb je zvýrazněný; historicky byl přesnější trh.'}</div>`;
+  el.innerHTML = html;
 }
 
 function copyLiveCard(id) {
@@ -8498,7 +8604,7 @@ Object.assign(window, {
   generateInstagram, showConfirmDialog,
   toggleBO5Fields, loadSampleMatch, dismissSampleBanner,
   importLegacyReports, backfillSnapshots, renderMapCountPreview, showResTab,
-  matchStartHint, parseMatchStartInput, clvSave, riToggle, riPreview, riApply, riSel, riModeChange, riCheckAll,
+  matchStartHint, parseMatchStartInput, clvSave, sharpFetch, riToggle, riPreview, riApply, riSel, riModeChange, riCheckAll,
 });
 
 // ── v4.2: bo3.gg as a second data source (via the Worker proxy at /bo3/...) ─────────────────────
