@@ -82,7 +82,7 @@ async function feed(off, ctx) {
 
 
 // ── OddsPapi (sharp market reference) ─────────────────────────────────────────────────────────────
-// The API key lives only in the Worker secret ODDSPAPI_KEY (Cloudflare dashboard > Workers > palat-veto >
+// The API key lives only in a Worker secret (ODDSPAPI_KEY, or OddsPapi as named in the dashboard) (Cloudflare dashboard > Workers > palat-veto >
 // Settings > Variables and Secrets). The plan has a small monthly call quota, so every upstream answer is
 // cached: the fixture list for 30 minutes, one fixture's odds for 3 minutes. The browser only ever gets a
 // compact summary (vig-free probabilities), never the key.
@@ -91,7 +91,7 @@ const OP_SPORT_CS2 = 17;
 const OP_SHARP = ['pinnacle', 'polymarket', 'kalshi'];
 const OP_MARKETS = { winner: [171, 171, 172], map1: [1747, 1747, 1748], map2: [1749, 1749, 1750], map3: [1751, 1751, 1752], maps25: [173, 173, 174] };
 
-async function opFetch(path, env, ctx, ttl) {
+async function opFetch(key, path, env, ctx, ttl) {
   const cache = caches.default;
   const cacheKey = new Request('https://oddspapi.cache/' + path);
   const hit = await cache.match(cacheKey);
@@ -99,7 +99,7 @@ async function opFetch(path, env, ctx, ttl) {
   const sep = path.includes('?') ? '&' : '?';
   let up;
   try {
-    up = await fetch(`${OP_BASE}/${path}${sep}apiKey=${encodeURIComponent(env.ODDSPAPI_KEY)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'palat-veto personal analytics tool' } });
+    up = await fetch(`${OP_BASE}/${path}${sep}apiKey=${encodeURIComponent(key)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'palat-veto personal analytics tool' } });
   } catch (e) {
     return { ok: false, status: 502, error: 'upstream unreachable' };
   }
@@ -146,20 +146,21 @@ function opSummary(d) {
 
 async function handleOdds(request, url, env, ctx) {
   if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405);
-  if (!env.ODDSPAPI_KEY) return json({ error: 'no key', hint: 'set the ODDSPAPI_KEY secret on the palat-veto Worker' }, 503);
+  const key = env.ODDSPAPI_KEY || env.OddsPapi || env.ODDSPAPI;
+  if (!key) return json({ error: 'no key', hint: 'set the ODDSPAPI_KEY secret on the palat-veto Worker' }, 503);
   const p = url.pathname.slice(6);
   let m;
   if (p === 'fixtures') {
     const from = url.searchParams.get('from') || '', to = url.searchParams.get('to') || '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return json({ error: 'bad dates' }, 400);
-    const r = await opFetch(`fixtures?sportId=${OP_SPORT_CS2}&from=${from}&to=${to}`, env, ctx, 1800);
+    const r = await opFetch(key, `fixtures?sportId=${OP_SPORT_CS2}&from=${from}&to=${to}`, env, ctx, 1800);
     if (!r.ok) return json({ error: r.error }, r.status);
     const list = (Array.isArray(r.data) ? r.data : []).map(f => ({ id: f.fixtureId, start: f.startTime, status: f.statusName,
       hasOdds: f.hasOdds, pinnacle: !!(f.externalProviders && f.externalProviders.pinnacleId), t1: f.participant1Name, t2: f.participant2Name, tour: f.tournamentName }));
     return json({ cached: r.cached, fixtures: list });
   }
   if ((m = p.match(/^fixture\/([A-Za-z0-9]{5,40})$/))) {
-    const r = await opFetch(`odds?fixtureId=${m[1]}`, env, ctx, 180);
+    const r = await opFetch(key, `odds?fixtureId=${m[1]}`, env, ctx, 180);
     if (!r.ok) return json({ error: r.error }, r.status);
     return json({ cached: r.cached, ...opSummary(r.data) });
   }
