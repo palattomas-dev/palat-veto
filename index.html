@@ -2997,15 +2997,15 @@ function vetoBBan2(maps, matrix, team, opp) {
 // v4.2-B used raw map counts (2 points per map, so busy teams were judged by volume and quiet ones by WR only),
 // subtracted the full opponent confidence in picks and added the opponent's confidence to the second bans.
 const BO3_SHARE_W = 3, BO3_PICK_SHARE_W = 2, BO3_PICK_OPP_W = 0.5;
-function bo3TeamTotals(matrix) {
+function veto3Totals(matrix) {
   const tot = (t) => Object.keys(matrix).reduce((s, m) => s + (matrix[m]?.[t]?.played ?? 0), 0) || 1;
   return { t1: tot('t1'), t2: tot('t2') };
 }
-function bo3Share(matrix, m, team, tot) { return (matrix[m]?.[team]?.played ?? 0) / tot[team]; }
-function bo3Strength(matrix, m, team, tot) { return BO3_SHARE_W * bo3Share(matrix, m, team, tot) + (matrix[m]?.[team]?.conf ?? 0) / 100; }
-function bo3Ban(maps, matrix, team, tot) { return vetoBArgmax(maps, m => -bo3Strength(matrix, m, team, tot)); }
-function bo3Pick(maps, matrix, team, opp, tot) {
-  return vetoBArgmax(maps, m => BO3_PICK_SHARE_W * bo3Share(matrix, m, team, tot) + (matrix[m]?.[team]?.conf ?? 0) / 100 - BO3_PICK_OPP_W * (matrix[m]?.[opp]?.conf ?? 0) / 100);
+function veto3Share(matrix, m, team, tot) { return (matrix[m]?.[team]?.played ?? 0) / tot[team]; }
+function veto3Strength(matrix, m, team, tot) { return BO3_SHARE_W * veto3Share(matrix, m, team, tot) + (matrix[m]?.[team]?.conf ?? 0) / 100; }
+function veto3Ban(maps, matrix, team, tot) { return vetoBArgmax(maps, m => -veto3Strength(matrix, m, team, tot)); }
+function veto3Pick(maps, matrix, team, opp, tot) {
+  return vetoBArgmax(maps, m => BO3_PICK_SHARE_W * veto3Share(matrix, m, team, tot) + (matrix[m]?.[team]?.conf ?? 0) / 100 - BO3_PICK_OPP_W * (matrix[m]?.[opp]?.conf ?? 0) / 100);
 }
 
 /**
@@ -3182,13 +3182,13 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
   }
 
   // Step 1a — Team 1 auto-ban (own weakest map; BO3 v4.4 by share of maps played + confidence, BO5 by logic B)
-  const bo3Tot = bo3TeamTotals(matrix);
-  const ban1 = isBO5 ? vetoBBan1(rem(), matrix, 't1') : bo3Ban(rem(), matrix, 't1', bo3Tot);
+  const bo3Tot = veto3Totals(matrix);
+  const ban1 = isBO5 ? vetoBBan1(rem(), matrix, 't1') : veto3Ban(rem(), matrix, 't1', bo3Tot);
   steps.push(step('BAN', ban1, t1name, 'perma'));
   reasons.push(buildReason('BAN', ban1, 't1', matrix[ban1]?.t1, matrix[ban1]?.t2, t1name, t2name));
 
   // Step 1b — Team 2 auto-ban
-  const ban2 = isBO5 ? vetoBBan1(rem(), matrix, 't2') : bo3Ban(rem(), matrix, 't2', bo3Tot);
+  const ban2 = isBO5 ? vetoBBan1(rem(), matrix, 't2') : veto3Ban(rem(), matrix, 't2', bo3Tot);
   steps.push(step('BAN', ban2, t2name, 'perma'));
   reasons.push(buildReason('BAN', ban2, 't2', matrix[ban2]?.t2, matrix[ban2]?.t1, t2name, t1name));
 
@@ -3211,7 +3211,7 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
     }
   } else {
     // BO3 v4.4: 2 picks (share + own confidence - half of the opponent's), 2 own-weakest bans, decider
-    const pick1    = bo3Pick(rem(), matrix, 't1', 't2', bo3Tot);
+    const pick1    = veto3Pick(rem(), matrix, 't1', 't2', bo3Tot);
     const pick1type = matrix[pick1]?.t1?.sig === 'punish' ? 'punish' : 'comfort';
     steps.push(step(pick1type === 'punish' ? 'PUNISH' : 'PICK', pick1, t1name, pick1type));
     reasons.push(buildReason(pick1type === 'punish' ? 'PUNISH' : 'PICK', pick1, 't1', matrix[pick1]?.t1, matrix[pick1]?.t2, t1name, t2name));
@@ -3225,31 +3225,31 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
     // way, and M2 gets a second candidate: whichever team does NOT win the
     // shared map falls back to their own next-best pick. Zero behavior
     // change when favorites don't collide (the common case).
-    const t2TrueFavorite = bo3Pick(rem(), matrix, 't2', 't1', bo3Tot);
+    const t2TrueFavorite = veto3Pick(rem(), matrix, 't2', 't1', bo3Tot);
     const orderCollision = t2TrueFavorite === pick1;
 
     const pick2Cands = rem().filter(m => m !== pick1);
     const pick2pool  = pick2Cands.length ? pick2Cands : rem();
-    const pick2      = bo3Pick(pick2pool, matrix, 't2', 't1', bo3Tot);
+    const pick2      = veto3Pick(pick2pool, matrix, 't2', 't1', bo3Tot);
     const pick2type  = matrix[pick2]?.t2?.sig === 'punish' ? 'punish' : 'comfort';
 
     let pick2Alt = null;
     if (orderCollision) {
       // If T2 had gone first instead and claimed the shared favorite (pick1),
       // T1 would have been the one bumped to its own next-best map.
-      pick2Alt = bo3Pick(pick2Cands.length ? pick2Cands : rem(), matrix, 't1', 't2', bo3Tot);
+      pick2Alt = veto3Pick(pick2Cands.length ? pick2Cands : rem(), matrix, 't1', 't2', bo3Tot);
     }
 
     steps.push({ ...step(pick2type === 'punish' ? 'PUNISH' : 'PICK', pick2, t2name, pick2type), alt: pick2Alt });
     reasons.push(buildReason(pick2type === 'punish' ? 'PUNISH' : 'PICK', pick2, 't2', matrix[pick2]?.t2, matrix[pick2]?.t1, t2name, t1name));
 
     if (rem().length > 1) {
-      const ban3 = bo3Ban(rem(), matrix, 't1', bo3Tot);
+      const ban3 = veto3Ban(rem(), matrix, 't1', bo3Tot);
       steps.push(step('BAN', ban3, t1name, 'counter'));
       reasons.push(buildReason('BAN', ban3, 'self2', matrix[ban3]?.t1, matrix[ban3]?.t2, t1name, t2name));
     }
     if (rem().length > 1) {
-      const ban4 = bo3Ban(rem(), matrix, 't2', bo3Tot);
+      const ban4 = veto3Ban(rem(), matrix, 't2', bo3Tot);
       steps.push(step('BAN', ban4, t2name, 'counter'));
       reasons.push(buildReason('BAN', ban4, 'self2', matrix[ban4]?.t2, matrix[ban4]?.t1, t2name, t1name));
     }
