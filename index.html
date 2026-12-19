@@ -2891,7 +2891,7 @@ function runFullAnalysis(skipSave = false) {
     try {
       const mh = buildMatrix(vetoDataHltv.maps, h2hT1Rec, h2hT2Rec, t1name, t2name, lineupFlagT1, lineupFlagT2).matrix;
       const fmtH = document.querySelector('input[name="analyze-format"]:checked')?.value ?? 'BO3';
-      const vh = simulateVeto(mh, t1name, t2name, fmtH, vetoFirstSideFromData(marketOdds, rankingAdjust).side);
+      const vh = simulateVeto(mh, t1name, t2name, fmtH, vetoFirstSideFromData(marketOdds, rankingAdjust, fmtH).side);
       const pk = vh.steps.filter(x => x.action === 'PICK' || x.action === 'PUNISH'), lf = vh.steps.find(x => x.action === 'LEFT');
       const mc = {}; Object.keys(mh).forEach(m => { mc[m] = { t1: mh[m].t1?.conf ?? null, t2: mh[m].t2?.conf ?? null, t1Played: mh[m].t1?.played ?? null, t2Played: mh[m].t2?.played ?? null }; });
       window._bo3Compare = { prediction: { map1: fmtH === 'BO1' ? (lf && lf.map) : (pk[0] && pk[0].map), map2: pk[1] ? pk[1].map : null, decider: lf ? lf.map : null }, mapConf: mc };
@@ -2902,7 +2902,7 @@ function runFullAnalysis(skipSave = false) {
   const analyzeFormat = document.querySelector('input[name="analyze-format"]:checked')?.value ?? 'BO3';
   let veto;
   try {
-    veto = simulateVeto(matrix, t1name, t2name, analyzeFormat, vetoFirstSideFromData(marketOdds, rankingAdjust).side);
+    veto = simulateVeto(matrix, t1name, t2name, analyzeFormat, vetoFirstSideFromData(marketOdds, rankingAdjust, analyzeFormat).side);
     veto.format = analyzeFormat;
   } catch (e) {
     console.error('[CS2 Engine] simulateVeto failed:', e);
@@ -2915,7 +2915,7 @@ function runFullAnalysis(skipSave = false) {
 
   // Step 6: Render results
   try {
-    renderAll({ matrix, t1name, t2name, vetoData, h2hData, h2hEntries, veto, h2hT1Rec, h2hT2Rec, missingLog, h2hFormSuggest, analyticsData, analyticsFormSuggest, rankingAdjust, firstSide: vetoFirstSideFromData(marketOdds, rankingAdjust).side });
+    renderAll({ matrix, t1name, t2name, vetoData, h2hData, h2hEntries, veto, h2hT1Rec, h2hT2Rec, missingLog, h2hFormSuggest, analyticsData, analyticsFormSuggest, rankingAdjust, firstSide: vetoFirstSideFromData(marketOdds, rankingAdjust, analyzeFormat).side });
   } catch (e) {
     console.error('[CS2 Engine] renderAll failed:', e);
     errEl.textContent = _lang === 'en' ? '⚠ Render error.' : '⚠ Chyba při vykreslení.';
@@ -3094,11 +3094,16 @@ function pickDecider(maps, matrix) {
 // Who starts the veto. Backtest on 168 live-frozen matches (Dec 2026): the weaker team (worse ranking / longer odds)
 // acted first in about 70% of matches, team 1 (first listed) only in 33%. So the underdog is assumed to start.
 // Odds are the primary signal, world ranking the fallback, team 1 the last resort.
-function vetoFirstSideFromData(marketOdds, rankingAdjust) {
+// BO5 (v4.3, 19.12.2026): the FAVOURITE (or team 1 without odds/ranking) starts. Backtest on 103 bo3.gg BO5 (Nov 2025 -
+// Dec 2026): map in the right position 14% with the underdog first vs 22% with the stronger team first (old pick/ban rules),
+// both data halves agree; with logic B rules 25-27% and 60% of the first three maps right (was 48%).
+function vetoFirstSideFromData(marketOdds, rankingAdjust, format = 'BO3') {
+  const bo5 = /^BO5/.test(String(format).toUpperCase());
+  const flip = (r) => bo5 ? { side: r.side === 't1' ? 't2' : 't1', basis: r.basis + '-favourite' } : r;
   const a = parseFloat(marketOdds && marketOdds.medianA), b = parseFloat(marketOdds && marketOdds.medianB);
-  if (isFinite(a) && isFinite(b) && a > 0 && b > 0 && a !== b) return { side: a > b ? 't1' : 't2', basis: 'odds' };
+  if (isFinite(a) && isFinite(b) && a > 0 && b > 0 && a !== b) return flip({ side: a > b ? 't1' : 't2', basis: 'odds' });
   const r = rankingAdjust && rankingAdjust.reason;
-  if (r && typeof r.rankA === 'number' && typeof r.rankB === 'number' && r.rankA !== r.rankB) return { side: r.rankA > r.rankB ? 't1' : 't2', basis: 'ranking' };
+  if (r && typeof r.rankA === 'number' && typeof r.rankB === 'number' && r.rankA !== r.rankB) return flip({ side: r.rankA > r.rankB ? 't1' : 't2', basis: 'ranking' });
   return { side: 't1', basis: 'default' };
 }
 // firstSide = 't1' | 't2': the team that bans and picks first. For 't2' the same algorithm runs with the teams mirrored.
@@ -3159,17 +3164,18 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
   }
 
   // Step 1a — Team 1 auto-ban (own weakness, opponent-aware tie-break)
-  const ban1 = isBO5 ? pickLowest(rem(), matrix, 't1', 't2') : vetoBBan1(rem(), matrix, 't1');
+  const ban1 = vetoBBan1(rem(), matrix, 't1');
   steps.push(step('BAN', ban1, t1name, 'perma'));
   reasons.push(buildReason('BAN', ban1, 't1', matrix[ban1]?.t1, matrix[ban1]?.t2, t1name, t2name));
 
   // Step 1b — Team 2 auto-ban
-  const ban2 = isBO5 ? pickLowest(rem(), matrix, 't2', 't1') : vetoBBan1(rem(), matrix, 't2');
+  const ban2 = vetoBBan1(rem(), matrix, 't2');
   steps.push(step('BAN', ban2, t2name, 'perma'));
   reasons.push(buildReason('BAN', ban2, 't2', matrix[ban2]?.t2, matrix[ban2]?.t1, t2name, t1name));
 
   if (isBO5) {
-    // BO5: 4 alternating delta picks, then decider (M5)
+    // BO5 v4.3: 4 alternating picks with the logic-B pick rule (own confidence - opponent's + 2 x maps played), then decider (M5).
+    // Bans above are logic-B own-weakest bans for BO5 too (old: 80% own weakness + 20% opponent's strength).
     // P1 = Team A, P2 = Team B, P3 = Team A, P4 = Team B
     const pickOrder = [
       { team: 't1', name: t1name, key: 'opp', opp: 't2' },
@@ -3178,7 +3184,7 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
       { team: 't2', name: t2name, key: 'opp', opp: 't1' },
     ];
     for (const { team, name, opp } of pickOrder) {
-      const pickMap  = pickHighestDelta(rem(), matrix, team, opp);
+      const pickMap  = vetoBPick(rem(), matrix, team, opp);
       const pickType = matrix[pickMap]?.[team]?.sig === 'punish' ? 'punish' : 'comfort';
       steps.push(step(pickType === 'punish' ? 'PUNISH' : 'PICK', pickMap, name, pickType));
       reasons.push(buildReason(pickType === 'punish' ? 'PUNISH' : 'PICK', pickMap, team,
@@ -6691,8 +6697,8 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       marketOdds: marketOdds ?? null,
       lineupFlags: (lineupFlags.t1 || lineupFlags.t2) ? lineupFlags : null,
       prediction: { ...prediction, steps },
-      vetoFirst: vetoFirstSideFromData(marketOdds, rankingAdjust),
-      vetoLogic: isBO1 ? 'v4.3-BO1' : isBO5 ? 'v4.1' : 'v4.2-B',
+      vetoFirst: vetoFirstSideFromData(marketOdds, rankingAdjust, format),
+      vetoLogic: isBO1 ? 'v4.3-BO1' : isBO5 ? 'v4.3-BO5' : 'v4.2-B',
       // tagged only while the Win % field still holds exactly what bo3Load filled in (a later HLTV paste clears the tag)
       bo3Auto: window._bo3Summary ? { ...window._bo3Summary, weight: BO3_OLD_WEIGHT, window: '3-6m' } : null,
       hltvOnly: window._bo3Compare || null,
