@@ -2979,6 +2979,7 @@ function pickLowest(maps, matrix, team, opp) {
 // strength + how much they play the map. Score = confidence + 2 x maps played (played = HLTV sample on that map).
 // Results vs old logic: decider 17% -> 29%, at least one pick right 71% -> 78%, stable in both halves of the data.
 const VETO_B_PLAYED_W = 2, VETO_B_BAN2_OPP_W = 0.5;
+const BO1_SHARE_W = 3, BO1_BAN_W = 1;
 function vetoBStrength(d) { return (d?.conf ?? 0) + VETO_B_PLAYED_W * (d?.played ?? 0); }
 function vetoBArgmax(maps, f) { return maps.reduce((b, m) => f(m) > f(b) ? m : b, maps[0]); }
 function vetoBBan1(maps, matrix, team) { return vetoBArgmax(maps, m => -vetoBStrength(matrix[m]?.[team])); }
@@ -3102,7 +3103,7 @@ function vetoFirstSideFromData(marketOdds, rankingAdjust) {
 }
 // firstSide = 't1' | 't2': the team that bans and picks first. For 't2' the same algorithm runs with the teams mirrored.
 function simulateVeto(matrix, t1name, t2name, format = 'BO3', firstSide = 't1') {
-  if (firstSide === 't2' && String(format).toUpperCase() !== 'BO1') {
+  if (firstSide === 't2') {
     const sw = {};
     Object.keys(matrix).forEach(m => { sw[m] = { t1: matrix[m].t2, t2: matrix[m].t1 }; });
     return simulateVetoCore(sw, t2name, t1name, format);
@@ -3119,18 +3120,20 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
   const isBO1  = format === 'BO1';
 
   if (isBO1) {
-    // BO1: 6 střídavých banů (A,B,A,B,A,B) → 1 surviving mapa
-    // Strategie: konter-ban soupeřovy nejsilnější mapy (60%) + defensivní ban vlastní slabosti (40%)
-    const bo1Ban = (maps, myName, oppName) => {
-      const myT  = myName  === t1name ? 't1' : 't2';
-      const oppT = oppName === t1name ? 't1' : 't2';
-      return maps.reduce((worst, m) => {
-        const prio  = mapScore(matrix[m]?.[oppT])  * 0.6
-                    + (100 - mapScore(matrix[m]?.[myT])) * 0.4;
-        const wPrio = mapScore(matrix[worst]?.[oppT]) * 0.6
-                    + (100 - mapScore(matrix[worst]?.[myT])) * 0.4;
-        return prio > wPrio ? m : worst;
-      }, maps[0]);
+    // BO1 logic v4.3 (19.12.2026): 6 alternating bans, each team bans ITS OWN weakest map, the survivor is played.
+    // Strength = 3 x share of the team's maps played on that map + smoothed WR (0-1) - own ban rate (0-1).
+    // The old rule (60% opponent's strongest map + 40% own weakness) hit the played map in 12.7% of 55 BO1 in
+    // history and 11.6% of 441 bo3.gg BO1 (Sep-Dec 2026), i.e. below random (14.3%). New rule: 34.5% on the 55
+    // (stable in both halves, 9/27 and 10/28) and 33.8% on the 441 bo3.gg BO1 (share + WR only, no ban rates there).
+    const bo1Tot = (t) => Object.keys(matrix).reduce((s, m) => s + (matrix[m]?.[t]?.played ?? 0), 0) || 1;
+    const bo1TotT = { t1: bo1Tot('t1'), t2: bo1Tot('t2') };
+    const bo1Strength = (m, t) => {
+      const d = matrix[m]?.[t] || {};
+      return BO1_SHARE_W * (d.played ?? 0) / bo1TotT[t] + (d.wr ?? 0) / 100 - BO1_BAN_W * (d.fb ?? 0) / 100;
+    };
+    const bo1Ban = (maps, myName) => {
+      const myT = myName === t1name ? 't1' : 't2';
+      return maps.reduce((worst, m) => bo1Strength(m, myT) < bo1Strength(worst, myT) ? m : worst, maps[0]);
     };
 
     const bo1Order = [
@@ -3143,7 +3146,7 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
       if (rem().length <= 1) break;
       const myT  = myName  === t1name ? 't1' : 't2';
       const oppT = oppName === t1name ? 't1' : 't2';
-      const ban  = bo1Ban(rem(), myName, oppName);
+      const ban  = bo1Ban(rem(), myName);
       steps.push(step('BAN', ban, myName, 'perma'));
       reasons.push(buildReason('BAN', ban, myT, matrix[ban]?.[myT], matrix[ban]?.[oppT], myName, oppName));
     }
@@ -6688,8 +6691,8 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       marketOdds: marketOdds ?? null,
       lineupFlags: (lineupFlags.t1 || lineupFlags.t2) ? lineupFlags : null,
       prediction: { ...prediction, steps },
-      vetoFirst: isBO1 ? null : vetoFirstSideFromData(marketOdds, rankingAdjust),
-      vetoLogic: (isBO1 || isBO5) ? 'v4.1' : 'v4.2-B',
+      vetoFirst: vetoFirstSideFromData(marketOdds, rankingAdjust),
+      vetoLogic: isBO1 ? 'v4.3-BO1' : isBO5 ? 'v4.1' : 'v4.2-B',
       // tagged only while the Win % field still holds exactly what bo3Load filled in (a later HLTV paste clears the tag)
       bo3Auto: window._bo3Summary ? { ...window._bo3Summary, weight: BO3_OLD_WEIGHT, window: '3-6m' } : null,
       hltvOnly: window._bo3Compare || null,
