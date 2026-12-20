@@ -484,9 +484,9 @@ position:relative;overflow:hidden;
     </div>
   </div>
   <div class="ms-start-row">
-    <div style="flex:1;min-width:160px"><label for="bo3-t1" data-i18n="bo3-t1">Tým 1</label><input id="bo3-t1" type="text" placeholder="např. Johnny Speeds" style="width:100%;box-sizing:border-box"></div>
-    <div style="flex:1;min-width:160px"><label for="bo3-t2" data-i18n="bo3-t2">Tým 2</label><input id="bo3-t2" type="text" placeholder="např. Lilmix" style="width:100%;box-sizing:border-box"></div>
-    <div><label for="bo3-months" data-i18n="bo3-period">Období</label><select id="bo3-months"><option value="3">3 měsíce</option><option value="6">6 měsíců</option></select></div>
+    <div style="flex:1;min-width:160px"><label for="bo3-t1" data-i18n="bo3-t1">Tým 1</label><input id="bo3-t1" type="text" placeholder="např. Johnny Speeds" data-ph-cs="např. Johnny Speeds" data-ph-en="e.g. Johnny Speeds" style="width:100%;box-sizing:border-box"></div>
+    <div style="flex:1;min-width:160px"><label for="bo3-t2" data-i18n="bo3-t2">Tým 2</label><input id="bo3-t2" type="text" placeholder="např. Lilmix" data-ph-cs="např. Lilmix" data-ph-en="e.g. Lilmix" style="width:100%;box-sizing:border-box"></div>
+    <div><label for="bo3-months" data-i18n="bo3-period">Období</label><select id="bo3-months"><option value="3" data-i18n="bo3-m3">3 měsíce</option><option value="6" data-i18n="bo3-m6">6 měsíců</option></select></div>
   </div>
   <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-family:var(--mono);font-size:11px;color:var(--text2)"><input type="checkbox" id="bo3-auto" onchange="bo3AutoToggle(this.checked)" checked> <span data-i18n="bo3-auto">Při analýze automaticky přidat starší zápasy z bo3.gg (před 3-6 měsíci)</span></label>
   <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
@@ -834,7 +834,9 @@ Team B
       <label style="font-family:var(--mono);font-size:10px;color:var(--text3)">STAV / STATE<select id="mc-state" style="width:100%;background:var(--bg);border:1px solid var(--brd2);border-radius:5px;color:var(--text);font-family:var(--mono);font-size:13px;padding:7px 9px;margin-top:4px"><option value="pre" data-i18n="mc-state-pre">před zápasem</option><option value="live" data-i18n="mc-state-live">live</option></select></label>
     </div>
     <textarea id="mc-tt-raw" oninput="parseTeamTotalPaste()" rows="3" style="width:calc(100% - 36px);margin:10px 18px 0;background:var(--bg);border:1px solid var(--brd2);border-radius:5px;color:var(--text);font-family:var(--mono);font-size:11px;padding:7px 9px"
-      placeholder="Tipsport: celkem map týmu 0.5 (volitelné). Vložte např. &quot;Hype Tech Menej ako 0.5 5.55 Viac ako 0.5 1.10 XMETA Menej ako 0.5 2.44 Viac ako 0.5 1.48&quot; / Team total maps 0.5 (optional)"></textarea>
+      placeholder="Tipsport: celkem map týmu 0.5 (volitelné). Vložte např. &quot;Hype Tech Menej ako 0.5 5.55 Viac ako 0.5 1.10 XMETA Menej ako 0.5 2.44 Viac ako 0.5 1.48&quot;"
+      data-ph-cs="Tipsport: celkem map týmu 0.5 (volitelné). Vložte např. &quot;Hype Tech Menej ako 0.5 5.55 Viac ako 0.5 1.10 XMETA Menej ako 0.5 2.44 Viac ako 0.5 1.48&quot;"
+      data-ph-en="Tipsport: team total maps 0.5 (optional). Paste e.g. &quot;Hype Tech Menej ako 0.5 5.55 Viac ako 0.5 1.10 XMETA Menej ako 0.5 2.44 Viac ako 0.5 1.48&quot;"></textarea>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;padding:10px 18px 0">
       <label style="font-family:var(--mono);font-size:10px;color:var(--text3)">T1 UNDER 0.5<input type="number" step="0.01" min="1.01" id="mc-tt1u" oninput="renderMapCountPreview()" style="width:100%;background:var(--bg);border:1px solid var(--brd2);border-radius:5px;color:var(--text);font-family:var(--mono);font-size:13px;padding:7px 9px;margin-top:4px"></label><label style="font-family:var(--mono);font-size:10px;color:var(--text3)">T1 OVER 0.5<input type="number" step="0.01" min="1.01" id="mc-tt1o" oninput="renderMapCountPreview()" style="width:100%;background:var(--bg);border:1px solid var(--brd2);border-radius:5px;color:var(--text);font-family:var(--mono);font-size:13px;padding:7px 9px;margin-top:4px"></label><label style="font-family:var(--mono);font-size:10px;color:var(--text3)">T2 UNDER 0.5<input type="number" step="0.01" min="1.01" id="mc-tt2u" oninput="renderMapCountPreview()" style="width:100%;background:var(--bg);border:1px solid var(--brd2);border-radius:5px;color:var(--text);font-family:var(--mono);font-size:13px;padding:7px 9px;margin-top:4px"></label><label style="font-family:var(--mono);font-size:10px;color:var(--text3)">T2 OVER 0.5<input type="number" step="0.01" min="1.01" id="mc-tt2o" oninput="renderMapCountPreview()" style="width:100%;background:var(--bg);border:1px solid var(--brd2);border-radius:5px;color:var(--text);font-family:var(--mono);font-size:13px;padding:7px 9px;margin-top:4px"></label>
     </div>
@@ -1243,7 +1245,7 @@ Team B
 <div id="tab-scanner" style="display:none">
   <div id="ana-box"></div>
   <div style="height:1px;background:var(--brd2);margin:24px 0 16px"></div>
-  <div class="v3-sec-hd"><div class="v3-sec-title" id="scan-title">Skener Tipsport proti férové ceně trhu</div></div>
+  <div class="v3-sec-hd"><div class="v3-sec-title" id="scan-title">Rychlý sken vloženého výpisu z Tipsportu (jen kurzy na vítěze)</div></div>
   <div class="v3-card-detail" id="scan-intro" style="margin:6px 0 12px"></div>
   <textarea id="scan-raw" rows="8" style="width:100%;background:var(--bg);border:1px solid var(--brd2);border-radius:8px;padding:10px 12px;color:var(--text);font-family:var(--mono);font-size:11px;outline:none" oninput="scanParse()"></textarea>
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0">
@@ -1322,7 +1324,7 @@ const TRANSLATIONS = {
     'tab-history':    '📜 HISTORIE & ACCURACY',
     'tab-scanner':    '🎯 TIPSPORT ANALÝZA',
     'bo3-title': 'Doplnit data z bo3.gg', 'bo3-hint': 'PRO TÝMY, KTERÉ HLTV NEMÁ NEBO MAJÍ MÁLO MAP', 'bo3-t1': 'Tým 1', 'bo3-t2': 'Tým 2', 'bo3-period': 'Období',
-    'bo3-fill': 'Doplnit jen tým bez dat', 'bo3-replace': 'Nahradit vše daty z bo3.gg',
+    'bo3-fill': 'Doplnit jen tým bez dat', 'bo3-replace': 'Nahradit vše daty z bo3.gg', 'bo3-m3': '3 měsíce', 'bo3-m6': '6 měsíců',
     'bo3-auto': 'Při analýze automaticky přidat starší zápasy z bo3.gg (před 3-6 měsíci)',
     'bo3-sync': 'Stáhnout / aktualizovat databázi zápasů',
     'ms-win-title':   'Win % - Lineup Winrate',
@@ -1468,7 +1470,7 @@ const TRANSLATIONS = {
     'tab-history':    '📜 HISTORY & ACCURACY',
     'tab-scanner':    '🎯 TIPSPORT ANALYSIS',
     'bo3-title': 'Fill in data from bo3.gg', 'bo3-hint': 'FOR TEAMS HLTV DOES NOT COVER OR WITH FEW MAPS', 'bo3-t1': 'Team 1', 'bo3-t2': 'Team 2', 'bo3-period': 'Period',
-    'bo3-fill': 'Fill only the team without data', 'bo3-replace': 'Replace all with bo3.gg data',
+    'bo3-fill': 'Fill only the team without data', 'bo3-replace': 'Replace all with bo3.gg data', 'bo3-m3': '3 months', 'bo3-m6': '6 months',
     'bo3-auto': 'Automatically add older matches from bo3.gg during the analysis (3-6 months ago)',
     'bo3-sync': 'Download / update the match database',
     'ms-win-title':   'Win % - Lineup Winrate',
@@ -1618,6 +1620,8 @@ function setLang(lang) {
   const _modal = document.getElementById('detail-modal');
   if (window._openModalId != null && _modal && _modal.style.display !== 'none') openModal(window._openModalId);
   try { histRender(); } catch (hrErr) { console.warn('[CS2 Engine] history re-render failed:', hrErr); }
+  try { bo3DbStatusRefresh(); } catch (e) {}
+  try { if (document.getElementById('tab-scanner')?.style.display !== 'none') scanInit(); else anaRender(); } catch (e) {}
 
   // Re-render detail modal if it's open (so language updates immediately)
   const modal = document.getElementById('detail-modal');
@@ -6597,6 +6601,40 @@ async function anaRun() {
 const anaPct = (p) => p == null || !isFinite(p) ? '-' : (p * 100).toFixed(1) + ' %';
 const anaEvTxt = (v) => v == null || !isFinite(v) ? '-' : (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + ' %';
 const anaEvCol = (v) => v == null ? 'var(--text3)' : v > 0 ? 'var(--green)' : 'var(--text2)';
+// Report rows keep the language they were built in; this swaps the fixed phrases to the current language.
+const ANA_TR = [
+  [/Vítěz zápasu/g, 'Match winner', /Match winner/g, 'Vítěz zápasu'],
+  [/Vítěz (\d)\. mapy/g, 'Map $1 winner', /Map (\d) winner/g, 'Vítěz $1. mapy'],
+  [/\(hraje se jen při 1:1\)/g, '(played only at 1:1)', /\(played only at 1:1\)/g, '(hraje se jen při 1:1)'],
+  [/Počet map v zápase/g, 'Maps in match', /Maps in match/g, 'Počet map v zápase'],
+  [/Počet vyhraných map týmu/g, 'Maps won by team', /Maps won by team/g, 'Počet vyhraných map týmu'],
+  [/Přesný výsledek na mapy/g, 'Correct score (maps)', /Correct score \(maps\)/g, 'Přesný výsledek na mapy'],
+  [/ více než /g, ' over ', / over (?=\d)/g, ' více než '],
+  [/ méně než /g, ' under ', / under (?=\d)/g, ' méně než '],
+  [/^Více než /, 'Over ', /^Over /, 'Více než '],
+  [/^Méně než /, 'Under ', /^Under /, 'Méně než '],
+  [/^přímo$/, 'direct', /^direct$/, 'přímo'],
+  [/^dopočteno z vítěze, počtu map a 3\. mapy$/, 'derived from winner, maps and map 3', /^derived from winner, maps and map 3$/, 'dopočteno z vítěze, počtu map a 3. mapy'],
+  [/^trh chybí, jen model$/, 'no market, model only', /^no market, model only$/, 'trh chybí, jen model'],
+  [/^medián /, 'median ', /^median /, 'medián '],
+  [/^Bez dat z HLTV: mapy z bo3\.gg \(bez H2H a formy z HLTV\)\.$/, 'No HLTV data: map stats from bo3.gg (no H2H, no HLTV form).', /^No HLTV data: map stats from bo3\.gg \(no H2H, no HLTV form\)\.$/, 'Bez dat z HLTV: mapy z bo3.gg (bez H2H a formy z HLTV).'],
+  [/^Hodnocení bo3\.gg nepoužito \(málo map: (.*)\), šance jen z map statistik\.$/, 'bo3.gg rating not used (few maps: $1), win chance from map stats only.', /^bo3\.gg rating not used \(few maps: (.*)\), win chance from map stats only\.$/, 'Hodnocení bo3.gg nepoužito (málo map: $1), šance jen z map statistik.'],
+  [/^Model a trh se liší o (\d+) p\. b\.: ověř změny sestav a formu\.$/, 'Model and market differ by $1 pp: check roster changes and form.', /^Model and market differ by (\d+) pp: check roster changes and form\.$/, 'Model a trh se liší o $1 p. b.: ověř změny sestav a formu.'],
+  [/^Model dává přesně 50 %: málo dat, sloupce modelu ignoruj\.$/, 'Model gives exactly 50 %: too little data, ignore the model columns.', /^Model gives exactly 50 %: too little data, ignore the model columns\.$/, 'Model dává přesně 50 %: málo dat, sloupce modelu ignoruj.'],
+  [/^OddsPapi zápas nemá$/, 'not on OddsPapi', /^not on OddsPapi$/, 'OddsPapi zápas nemá'],
+  [/^OddsPapi zatím bez kurzů$/, 'no odds on OddsPapi yet', /^no odds on OddsPapi yet$/, 'OddsPapi zatím bez kurzů'],
+  [/^HLTV proti /, 'HLTV against ', /^HLTV against /, 'HLTV proti '],
+  [/^týmy na bo3\.gg nenalezeny$/, 'teams not found on bo3.gg', /^teams not found on bo3\.gg$/, 'týmy na bo3.gg nenalezeny'],
+  [/^analýza nedoběhla$/, 'analysis did not finish', /^analysis did not finish$/, 'analýza nedoběhla'],
+  [/doplněné výsledky: /g, 'results filled: ', /results filled: /g, 'doplněné výsledky: ']
+];
+function anaTr(t) {
+  if (t == null) return t;
+  let s = String(t);
+  const en = anaEn();
+  for (const [rc, te, re2, tc] of ANA_TR) s = en ? s.replace(rc, te) : s.replace(re2, tc);
+  return s;
+}
 function anaRender() {
   const box = document.getElementById('ana-box'); if (!box) return;
   const en = anaEn(), E = _riEsc;
@@ -6638,16 +6676,16 @@ function anaRender() {
     h += `<div class="v3-sec-hd" style="margin-top:8px"><div class="v3-sec-title">${en ? 'Report' : 'Report'} · ${isFinite(at) ? at.toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</div></div>`;
     let ov = '';
     for (const r of R.rows) {
-      if (r.err) { ov += `<tr>${td(E(r.a + ' - ' + r.b))}<td colspan="8" style="padding:5px 8px;border-bottom:1px solid var(--brd);color:var(--yellow)">${E(r.err)}</td></tr>`; continue; }
+      if (r.err) { ov += `<tr>${td(E(r.a + ' - ' + r.b))}<td colspan="8" style="padding:5px 8px;border-bottom:1px solid var(--brd);color:var(--yellow)">${E(anaTr(r.err))}</td></tr>`; continue; }
       const diff = r.pModel != null && r.pMarket != null ? r.pModel - r.pMarket : null;
       const v = r.veto || {};
       const vetoTxt = r.fmt === 'BO1' ? E(v.m1 || '-') : `${E(v.m1 || '-')}, ${E(v.m2 || '-')}${v.dec ? ', ' + (en ? 'decider ' : 'decider ') + E(v.dec) : ''}`;
       ov += `<tr>${td(`<b>${E(r.a)}</b> - ${E(r.b)}<br><span style="color:var(--text3)">${E(r.when)} · ${E(r.c)} · ${r.fmt} · ${r.source === 'hltv' ? 'HLTV' : 'bo3.gg'}</span>`)}
-        ${td(anaPct(r.pMarket) + (r.mSrc ? `<br><span style="color:var(--text3)">${E(r.mSrc)}</span>` : ''))}${td(anaPct(r.pModel))}
+        ${td(anaPct(r.pMarket) + (r.mSrc ? `<br><span style="color:var(--text3)">${E(anaTr(r.mSrc))}</span>` : ''))}${td(anaPct(r.pModel))}
         ${td(diff == null ? '-' : `<span style="color:${Math.abs(diff) >= 0.08 ? 'var(--yellow)' : 'var(--text2)'}">${(diff >= 0 ? '+' : '') + (diff * 100).toFixed(1)} p. b.</span>`)}
         ${td(anaPct(r.margin))}${td(vetoTxt)}
-        ${td(r.bestEv ? `<span style="color:${anaEvCol(r.bestEv.ev)}">${anaEvTxt(r.bestEv.ev)}</span> ${E(r.bestEv.mk)}: ${E(r.bestEv.sel)} (${r.bestEv.odd.toFixed(2)})` : '-')}
-        ${td(r.bestEvm ? `<span style="color:${anaEvCol(r.bestEvm.evm)}">${anaEvTxt(r.bestEvm.evm)}</span> ${E(r.bestEvm.mk)}: ${E(r.bestEvm.sel)} (${r.bestEvm.odd.toFixed(2)})` : '-')}</tr>`;
+        ${td(r.bestEv ? `<span style="color:${anaEvCol(r.bestEv.ev)}">${anaEvTxt(r.bestEv.ev)}</span> ${E(anaTr(r.bestEv.mk))}: ${E(anaTr(r.bestEv.sel))} (${r.bestEv.odd.toFixed(2)})` : '-')}
+        ${td(r.bestEvm ? `<span style="color:${anaEvCol(r.bestEvm.evm)}">${anaEvTxt(r.bestEvm.evm)}</span> ${E(anaTr(r.bestEvm.mk))}: ${E(anaTr(r.bestEvm.sel))} (${r.bestEvm.odd.toFixed(2)})` : '-')}</tr>`;
     }
     h += tbl(`<tr>${th(en ? 'Match' : 'Zápas')}${th(en ? 'Market: team A' : 'Trh: tým A')}${th(en ? 'Model: team A' : 'Model: tým A')}${th(en ? 'Model - market' : 'Model - trh')}${th(en ? 'Tipsport margin' : 'Marže Tipsport')}${th(en ? 'Veto (maps)' : 'Veto (mapy)')}${th(en ? 'Best EV vs market' : 'Nejlepší EV proti trhu')}${th(en ? 'Best EV vs model' : 'Nejlepší EV proti modelu')}</tr>${ov}`);
     h += `<div class="v3-sec-hd" style="margin-top:14px"><div class="v3-sec-title">${en ? '3 most probable bets per match' : '3 nejpravděpodobnější sázky u každého zápasu'}</div></div>`;
@@ -6655,7 +6693,7 @@ function anaRender() {
     for (const r of R.rows) {
       if (r.err || !r.top3) continue;
       r.top3.forEach((x, i) => {
-        t3 += `<tr>${td(i === 0 ? `<b>${E(r.a)} - ${E(r.b)}</b>` : '')}${td(E(x.mk))}${td(E(x.sel))}${td(x.odd.toFixed(2))}${td(anaPct(x.fair))}${td(anaPct(x.model))}
+        t3 += `<tr>${td(i === 0 ? `<b>${E(r.a)} - ${E(r.b)}</b>` : '')}${td(E(anaTr(x.mk)))}${td(E(anaTr(x.sel)))}${td(x.odd.toFixed(2))}${td(anaPct(x.fair))}${td(anaPct(x.model))}
           ${td(`<span style="color:${anaEvCol(x.ev)}">${anaEvTxt(x.ev)}</span>`)}${td(`<span style="color:${anaEvCol(x.evm)}">${anaEvTxt(x.evm)}</span>`)}</tr>`;
       });
     }
@@ -6667,13 +6705,13 @@ function anaRender() {
       if (r.err || !r.rows) continue;
       let mr = '';
       r.rows.forEach(x => {
-        mr += `<tr>${td(E(x.mk))}${td(E(x.sel))}${td(x.odd.toFixed(2))}${td(anaPct(1 / x.odd))}${td(anaPct(x.fair))}${td(anaPct(x.model))}
-          ${td(`<span style="color:${anaEvCol(x.ev)}">${anaEvTxt(x.ev)}</span>`)}${td(`<span style="color:${anaEvCol(x.evm)}">${anaEvTxt(x.evm)}</span>`)}${td(`<span style="color:var(--text3)">${E(x.how)}</span>`)}</tr>`;
+        mr += `<tr>${td(E(anaTr(x.mk)))}${td(E(anaTr(x.sel)))}${td(x.odd.toFixed(2))}${td(anaPct(1 / x.odd))}${td(anaPct(x.fair))}${td(anaPct(x.model))}
+          ${td(`<span style="color:${anaEvCol(x.ev)}">${anaEvTxt(x.ev)}</span>`)}${td(`<span style="color:${anaEvCol(x.evm)}">${anaEvTxt(x.evm)}</span>`)}${td(`<span style="color:var(--text3)">${E(anaTr(x.how))}</span>`)}</tr>`;
       });
       const v = r.veto || {};
       h += `<details style="margin:8px 0;border:1px solid var(--brd2);border-radius:8px;padding:8px 10px"><summary style="cursor:pointer;font-family:var(--mono);font-size:12px"><b>${E(r.a)} - ${E(r.b)}</b> <span style="color:var(--text3)">${E(r.when)} · ${r.fmt}</span></summary>
         <div style="font-family:var(--mono);font-size:11px;color:var(--text2);margin:8px 0;line-height:1.7">${en ? 'Veto' : 'Veto'}: ${r.fmt === 'BO1' ? E(v.m1 || '-') : `1. ${E(v.m1 || '-')} (${E(v.by1 || '')}), 2. ${E(v.m2 || '-')} (${E(v.by2 || '')}), ${en ? 'decider' : 'decider'} ${E(v.dec || '-')}`}
-        · ${en ? 'history id' : 'ID v historii'} ${E(r.entryId)}${(r.warn || []).map(w => `<br><span style="color:var(--yellow)">⚠ ${E(w)}</span>`).join('')}</div>
+        · ${en ? 'history id' : 'ID v historii'} ${E(r.entryId)}${(r.warn || []).map(w => `<br><span style="color:var(--yellow)">⚠ ${E(anaTr(w))}</span>`).join('')}</div>
         ${tbl(`<tr>${th(en ? 'Market' : 'Trh')}${th(en ? 'Bet' : 'Sázka')}${th('Tipsport')}${th('1/' + (en ? 'odds' : 'kurz'))}${th(en ? 'Fair (market)' : 'Férově (trh)')}${th('Model')}${th(en ? 'EV market' : 'EV trh')}${th(en ? 'EV model' : 'EV model')}${th(en ? 'Fair price' : 'Férová cena')}</tr>${mr}`)}</details>`;
     }
   }
@@ -6711,20 +6749,20 @@ async function anaExcel() {
     en ? ['Match', 'Start', 'Tournament', 'Format', 'Map data', 'Tipsport margin', 'Market: team A', 'Market source', 'Model: team A', 'Model - market', 'Veto map 1', 'Veto map 2', 'Decider', 'Best EV vs market', 'Bet', 'Odds', 'Best EV vs model', 'Bet', 'Odds', 'History id', 'Warnings']
       : ['Zápas', 'Začátek', 'Turnaj', 'Formát', 'Data map', 'Marže Tipsport', 'Trh: tým A', 'Zdroj trhu', 'Model: tým A', 'Model - trh', 'Veto 1. mapa', 'Veto 2. mapa', 'Decider', 'Nejlepší EV proti trhu', 'Sázka', 'Kurz', 'Nejlepší EV proti modelu', 'Sázka', 'Kurz', 'ID v historii', 'Varování']];
   for (const r of R.rows) {
-    if (r.err) { ov.push([r.a + ' - ' + r.b, r.t, r.c, '', '', null, null, '', null, null, '', '', '', null, r.err]); continue; }
+    if (r.err) { ov.push([r.a + ' - ' + r.b, r.t, r.c, '', '', null, null, '', null, null, '', '', '', null, anaTr(r.err)]); continue; }
     const v = r.veto || {};
-    ov.push([r.a + ' - ' + r.b, r.when, r.c, r.fmt, r.source === 'hltv' ? 'HLTV' : 'bo3.gg', n(r.margin), n(r.pMarket), r.mSrc || '', n(r.pModel), r.pModel != null && r.pMarket != null ? r.pModel - r.pMarket : null,
-      v.m1 || '', v.m2 || '', v.dec || '', r.bestEv ? r.bestEv.ev : null, r.bestEv ? `${r.bestEv.mk}: ${r.bestEv.sel}` : '', r.bestEv ? r.bestEv.odd : null,
-      r.bestEvm ? r.bestEvm.evm : null, r.bestEvm ? `${r.bestEvm.mk}: ${r.bestEvm.sel}` : '', r.bestEvm ? r.bestEvm.odd : null, String(r.entryId), (r.warn || []).join(' | ')]);
+    ov.push([r.a + ' - ' + r.b, r.when, r.c, r.fmt, r.source === 'hltv' ? 'HLTV' : 'bo3.gg', n(r.margin), n(r.pMarket), anaTr(r.mSrc) || '', n(r.pModel), r.pModel != null && r.pMarket != null ? r.pModel - r.pMarket : null,
+      v.m1 || '', v.m2 || '', v.dec || '', r.bestEv ? r.bestEv.ev : null, r.bestEv ? `${anaTr(r.bestEv.mk)}: ${anaTr(r.bestEv.sel)}` : '', r.bestEv ? r.bestEv.odd : null,
+      r.bestEvm ? r.bestEvm.evm : null, r.bestEvm ? `${anaTr(r.bestEvm.mk)}: ${anaTr(r.bestEvm.sel)}` : '', r.bestEvm ? r.bestEvm.odd : null, String(r.entryId), (r.warn || []).map(anaTr).join(' | ')]);
   }
   X.utils.book_append_sheet(wb, sheet(ov, [34, 14, 22, 7, 9, 10, 10, 22, 10, 10, 11, 11, 10, 12, 34, 7, 12, 34, 7, 15, 80], [5, 6, 8], [9, 13, 16], [15, 18], 5), en ? 'Overview' : 'Přehled');
   const t3 = [[en ? '3 most probable bets per match (by market fair probability)' : '3 nejpravděpodobnější sázky u každého zápasu (podle férové šance trhu)'], [note], [],
     en ? ['Match', 'Market', 'Bet', 'Tipsport odds', 'Fair (market)', 'Model', 'EV market', 'EV model'] : ['Zápas', 'Trh', 'Sázka', 'Kurz Tipsport', 'Férově (trh)', 'Model', 'EV trh', 'EV model']];
-  for (const r of R.rows) { if (r.err || !r.top3) continue; r.top3.forEach(x => t3.push([r.a + ' - ' + r.b, x.mk, x.sel, x.odd, n(x.fair), n(x.model), n(x.ev), n(x.evm)])); t3.push([]); }
+  for (const r of R.rows) { if (r.err || !r.top3) continue; r.top3.forEach(x => t3.push([r.a + ' - ' + r.b, anaTr(x.mk), anaTr(x.sel), x.odd, n(x.fair), n(x.model), n(x.ev), n(x.evm)])); t3.push([]); }
   X.utils.book_append_sheet(wb, sheet(t3, [34, 30, 30, 12, 12, 10, 10, 10], [4, 5], [6, 7], [3], 4), en ? '3 most probable' : '3 nejpravděpodobnější');
   const mk = [[en ? 'All Tipsport markets' : 'Všechny trhy Tipsportu'], [note], [],
     en ? ['Match', 'Market', 'Bet', 'Tipsport odds', '1/odds', 'Fair (market)', 'Model', 'EV market', 'EV model', 'Fair price'] : ['Zápas', 'Trh', 'Sázka', 'Kurz Tipsport', '1/kurz', 'Férově (trh)', 'Model', 'EV trh', 'EV model', 'Férová cena']];
-  for (const r of R.rows) { if (r.err || !r.rows) continue; r.rows.forEach(x => mk.push([r.a + ' - ' + r.b, x.mk, x.sel, x.odd, 1 / x.odd, n(x.fair), n(x.model), n(x.ev), n(x.evm), x.how])); mk.push([]); }
+  for (const r of R.rows) { if (r.err || !r.rows) continue; r.rows.forEach(x => mk.push([r.a + ' - ' + r.b, anaTr(x.mk), anaTr(x.sel), x.odd, 1 / x.odd, n(x.fair), n(x.model), n(x.ev), n(x.evm), anaTr(x.how)])); mk.push([]); }
   X.utils.book_append_sheet(wb, sheet(mk, [34, 30, 30, 12, 9, 12, 10, 10, 10, 36], [4, 5, 6], [7, 8], [3], 4), en ? 'Markets' : 'Trhy');
   const d = isFinite(at) ? at : new Date();
   X.writeFile(wb, `CS2 Tipsport analyza ${d.getFullYear()}-${_pad2(d.getMonth() + 1)}-${_pad2(d.getDate())} ${_pad2(d.getHours())}${_pad2(d.getMinutes())}.xlsx`);
