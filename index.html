@@ -6195,7 +6195,7 @@ function anaReceiveTip(p) {
   anaPut(ANA_SEL_KEY, clean.filter(x => !isFinite(Date.parse(x.t)) || Date.parse(x.t) > Date.now()).map(x => x.id));
   anaRender();
   anaMsg(anaEn() ? `Loaded ${clean.length} CS2 matches from Tipsport. Next: open HLTV (optional) and run the analysis.`
-    : `Z Tipsportu načteno ${clean.length} zápasů CS2. Dál: otevři HLTV (volitelné) a spusť analýzu.`);
+    : `Z Tipsportu načteno zápasů CS2: ${clean.length}. Dál: otevři HLTV (volitelné) a spusť analýzu.`);
 }
 function anaReceiveHltv(p) {
   const T = anaGet(ANA_TIP_KEY, null), H = anaGet(ANA_HLTV_KEY, {});
@@ -6215,7 +6215,7 @@ function anaReceiveHltv(p) {
   }
   anaPut(ANA_HLTV_KEY, H);
   anaRender();
-  anaMsg(anaEn() ? `HLTV data received for ${n} matches.` : `Data z HLTV přijata pro ${n} zápasů.`);
+  anaMsg(anaEn() ? `HLTV data received for ${n} matches.` : `Data z HLTV přijata, zápasů: ${n}.`);
 }
 function anaHandleHash() {
   const h = location.hash || '';
@@ -6338,6 +6338,9 @@ async function anaAnalyzeOne(m, hl) {
   const r = document.querySelector(`input[name="analyze-format"][value="${fmt}"]`);
   if (r) { r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); }
   let source, flip = false;
+  // the bo3.gg name fields survive clearAll(); stale names would make the bo3.gg enrichment look up the previous match's teams
+  set('bo3-t1', ''); set('bo3-t2', '');
+  window._bo3Source = null; window._bo3Enrich = null;
   if (hl && hl.ms) {
     set('veto-raw-data', hl.ms);
     if (/\d{1,2}\/\d{1,2}/.test(hl.h2h || '')) set('h2h-raw-data', hl.h2h);
@@ -6347,6 +6350,8 @@ async function anaAnalyzeOne(m, hl) {
     set('bo3-t1', m.a); set('bo3-t2', m.b);
     await bo3Load('replace');
     if (!(document.getElementById('veto-win-data')?.value || '').trim()) return { err: anaEn() ? 'teams not found on bo3.gg' : 'týmy na bo3.gg nenalezeny' };
+    // let the normal enrichment run (bo3.gg rating, strength, VRS, maps 3-6 months back at half weight), as with HLTV data
+    window._bo3Source = null;
     source = 'bo3';
   }
   const tipPair = flip ? `${m.w[1]} ${m.w[0]}` : `${m.w[0]} ${m.w[1]}`;
@@ -6363,13 +6368,23 @@ async function anaAnalyzeOne(m, hl) {
   const ge = document.getElementById('global-error');
   return { err: (ge && ge.style.display !== 'none' && ge.innerText.trim()) || (anaEn() ? 'analysis did not finish' : 'analýza nedoběhla') };
 }
-function anaFindEntry(m) {
+function anaFindEntry(m, hl) {
   const t0 = Date.parse(m.t);
   const h = loadHistoryArr();
   const byId = h.filter(e => e && e.tipsport && String(e.tipsport.id) === String(m.id)).sort((x, y) => y.id - x.id)[0];
   if (byId) return byId;
-  return h.filter(e => e && e.prediction && ((sharpSame(e.team1, m.a) && sharpSame(e.team2, m.b)) || (sharpSame(e.team1, m.b) && sharpSame(e.team2, m.a)))
-    && (!isFinite(t0) || !e.matchStart || Math.abs(Date.parse(e.matchStart) - t0) < 12 * 3600e3)).sort((x, y) => y.id - x.id)[0] || null;
+  const A = [m.a], B = [m.b];
+  if (hl && Array.isArray(hl.T) && hl.T.length === 2) { A.push(hl.flip ? hl.T[1] : hl.T[0]); B.push(hl.flip ? hl.T[0] : hl.T[1]); }
+  const any = (L, x) => L.some(n => sharpSame(n, x));
+  const fmt = m.bo === 1 ? 'BO1' : m.bo === 5 ? 'BO5' : 'BO3';
+  return h.filter(e => {
+    if (!e || !e.prediction || !e.matchStart) return false;
+    const dt = isFinite(t0) ? Math.abs(Date.parse(e.matchStart) - t0) : 0;
+    if (dt > 12 * 3600e3) return false;
+    const both = (any(A, e.team1) && any(B, e.team2)) || (any(A, e.team2) && any(B, e.team1));
+    const one = any(A, e.team1) || any(B, e.team2) || any(A, e.team2) || any(B, e.team1);
+    return both || (one && dt <= 3 * 3600e3 && String(e.format || 'BO3').toUpperCase().startsWith(fmt));
+  }).sort((x, y) => y.id - x.id)[0] || null;
 }
 function anaAttach(entryId, m, flipE, sh, tipAt, host, source) {
   const h = loadHistoryArr();
@@ -6544,13 +6559,14 @@ async function anaRun() {
       const hl = H[m.id] || null;
       let sh;
       try { sh = await anaSharp(m, F); } catch (e) { sh = { err: 'OddsPapi: ' + e.message }; }
-      let entry = redo ? null : anaFindEntry(m), source, flipE;
+      let entry = redo ? null : anaFindEntry(m, hl), source, flipE;
       if (entry && !redo) {
         source = entry.tipsport && entry.tipsport.source ? entry.tipsport.source : (entry.hasH2H || (entry.lineupFlags && Object.keys(entry.lineupFlags).length) ? 'hltv' : (hl ? 'hltv' : 'bo3'));
         if (entry.tipsport) flipE = !!entry.tipsport.flip;
         else if (sharpSame(entry.team1, m.a) || sharpSame(entry.team2, m.b)) flipE = false;
         else if (sharpSame(entry.team1, m.b) || sharpSame(entry.team2, m.a)) flipE = true;
-        else flipE = !!(hl && hl.flip);
+        else if (hl && Array.isArray(hl.T)) flipE = sharpSame(entry.team1, hl.T[1]) ? !hl.flip : !!hl.flip;
+        else flipE = false;
       } else {
         const r = await anaAnalyzeOne(m, hl);
         if (r.err) { out.push({ id: m.id, a: m.a, b: m.b, t: m.t, c: m.c, err: r.err }); log.push(`${m.a} - ${m.b}: ${r.err}`); continue; }
@@ -6564,7 +6580,7 @@ async function anaRun() {
     const rep = { at: new Date().toISOString(), tipAt: T.at, host: T.host, rows: out, log };
     if (!anaPut(ANA_LAST_KEY, rep)) { rep.rows.forEach(r => { if (r.rows) r.rows = r.rows.filter(x => x.mk && !/Přesný|Correct/.test(x.mk)); }); anaPut(ANA_LAST_KEY, rep); }
     const ok = out.filter(r => !r.err).length;
-    anaMsg((en ? `Done: ${ok}/${list.length} matches analysed and saved in history.` : `Hotovo: ${ok}/${list.length} zápasů zanalyzováno a uloženo v historii.`) + (log.length ? ' ' + log.join(' | ') : ''));
+    anaMsg((en ? `Done: ${ok}/${list.length} matches analysed and saved in history.` : `Hotovo: zanalyzováno a v historii ${ok} z ${list.length} zápasů.`) + (log.length ? ' ' + log.join(' | ') : ''));
   } catch (e) {
     console.error('anaRun', e);
     anaMsg((en ? 'Error: ' : 'Chyba: ') + e.message);
@@ -6602,7 +6618,7 @@ function anaRender() {
     let rows = '';
     for (const m of T.m) {
       const tm = new Date(m.t), past = isFinite(tm) && tm < Date.now();
-      const inHist = !!anaFindEntry(m);
+      const inHist = !!anaFindEntry(m, H[m.id]);
       rows += `<tr style="${past ? 'opacity:.55' : ''}">${td(`<input type="checkbox" ${sel.has(m.id) ? 'checked' : ''} onchange="anaToggle('${E(m.id)}',this.checked)">`)}
         ${td(E(m.a + ' - ' + m.b))}${td(isFinite(tm) ? tm.toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-')}
         ${td(E(m.c))}${td('BO' + m.bo)}${td(m.w[0].toFixed(2) + ' / ' + m.w[1].toFixed(2))}${td(Object.keys(m).filter(k => /^m\d$|^tot$|^tm$|^cs$/.test(k)).length + (en ? ' markets' : ' trhů'))}
@@ -6880,9 +6896,12 @@ function scanRender(at) {
 // entry.sharpMarket = { fixtureId, fetchedAt, flip, tour, pinnacle, markets: {winner|map1|map2|map3|maps25: {n, p1Median, sharp{}}} }
 // p1 values are stored oriented to entry.team1. Reference = Pinnacle when listed, else the median of all
 // bookmakers' vig-free prices (Polymarket/Kalshi shown beside it). Not part of the model probability.
+// v4.5: a few names that bookmakers, OddsPapi and HLTV write differently
+const SHARP_ALIAS = { natusvincere: 'navi', natusvincerejunior: 'navijunior', ninjasinpyjamas: 'nip', whitebit: 'wbt', nicetry: 'nt', themongolz: 'mongolz' };
 function sharpNorm(s) {
-  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const n = String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/\b(esports?|gaming|team|fc|club|e-?sports)\b/g, '').replace(/[^a-z0-9]/g, '');
+  return SHARP_ALIAS[n] || n;
 }
 function sharpSame(a, b) { a = sharpNorm(a); b = sharpNorm(b); return !!a && !!b && (a === b || (Math.min(a.length, b.length) >= 3 && (a.includes(b) || b.includes(a)))); }
 function sharpRef(mk) {
