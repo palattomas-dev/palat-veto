@@ -6921,7 +6921,7 @@ function scanRender(at) {
       <td style="padding:5px 8px">${evc(r.evA)}</td><td style="padding:5px 8px">${evc(r.evB)}</td>
       <td style="padding:5px 8px;color:var(--text3)">${pct(r.margin)}</td>
       <td style="padding:5px 8px;white-space:nowrap">${r.model != null ? pct(r.model) + gap : ''}</td>
-      <td style="padding:5px 8px;color:var(--text3);white-space:nowrap">${r.src || ''}</td></tr>`;
+      <td style="padding:5px 8px;color:var(--text3);white-space:nowrap">${_riEsc(anaTr(r.src || ''))}</td></tr>`;
   }
   h += '</tbody></table>';
   const when = at ? new Date(at).toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
