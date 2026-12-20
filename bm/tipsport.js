@@ -1,0 +1,93 @@
+// CS2 Veto Predictor - Tipsport collector (run from the "Veto Predictor" bookmark on tipsport.sk / tipsport.cz).
+// Reads the Counter Strike prematch offer through Tipsport's own REST API in the user's browser session
+// (read-only: offer list and match detail, nothing is placed or changed) and hands the odds to the app.
+(async () => {
+  const PV = window.__pv || {};
+  const APP = PV.A || 'https://palat-veto.palat-tomas.workers.dev';
+  const cz = /tipsport\.cz$/.test(location.hostname);
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;z-index:2147483647;top:14px;right:14px;max-width:360px;background:#0b1020;color:#e8ecf8;border:1px solid #3d6fff;border-radius:10px;padding:12px 14px;font:12px/1.5 monospace;box-shadow:0 6px 24px rgba(0,0,0,.4)';
+  const say = (t) => { box.textContent = 'Veto Predictor: ' + t; };
+  document.body.appendChild(box);
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const num = (s) => { const m = String(s || '').replace(',', '.').match(/\d+(\.\d+)?/); return m ? parseFloat(m[0]) : null; };
+  const b64 = (s) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  try {
+    say(cz ? 'hledám nabídku Counter Strike...' : 'hľadám ponuku Counter Strike...');
+    let sportId = 3271;
+    try {
+      const sp = await fetch('/rest/offer/v6/sports?fromResults=false&withLive=false').then(r => r.json());
+      let found = null;
+      const walk = (o) => { if (found || !o || typeof o !== 'object') return; if (Array.isArray(o)) { o.forEach(walk); return; }
+        if (o.type === 'SPORT' && /^counter[- ]?strike$/i.test(String(o.title || '').trim())) { found = o.id; return; }
+        for (const k in o) walk(o[k]); };
+      walk(sp);
+      if (found) sportId = found;
+    } catch (e) { /* keep the default id */ }
+    const now = Date.now();
+    const body = { results: false, highlightAnyTime: false, limit: 200, order: 'DATESTART', dateFrom: now - 2 * 3600e3, dateTo: now + 7 * 864e5,
+      type: 'SPORT', id: sportId, matchViewFilters: [], withLive: false };
+    const off = await fetch('/rest/offer/v3/offer?limit=200', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!off.ok) throw new Error('offer ' + off.status);
+    const oj = await off.json();
+    const list = [];
+    const seen = new Set();
+    const walk = (o) => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) { o.forEach(walk); return; }
+      if (o.id && (o.nameFull || o.name) && o.dateClosed !== undefined && !seen.has(o.id)) { seen.add(o.id); list.push(o); return; }
+      for (const k in o) walk(o[k]); };
+    walk(oj);
+    if (!list.length) { say(cz ? 'v nabídce nejsou žádné zápasy Counter Strike.' : 'v ponuke nie sú žiadne zápasy Counter Strike.'); setTimeout(() => box.remove(), 6000); return; }
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const L = list[i];
+      say(`${i + 1}/${list.length}: ${L.nameFull || L.name}`);
+      let M = null;
+      try { const r = await fetch(`/rest/offer/v3/matches/${L.id}?fromResults=false`); if (r.ok) M = (await r.json()).match; } catch (e) { M = null; }
+      if (!M) continue;
+      const nm = String(M.nameFull || L.nameFull || '').split(' - ');
+      const a = (M.homeParticipants && M.homeParticipants[0] && M.homeParticipants[0].name) || nm[0] || '';
+      const b = (M.visitingParticipants && M.visitingParticipants[0] && M.visitingParticipants[0].name) || nm.slice(1).join(' - ') || '';
+      const bo = num(M.bestOf || L.bestOf) || 3;
+      const comp = (M.competition && (M.competition.name || M.competition)) || (L.competition && (L.competition.name || L.competition)) || '';
+      const m = { id: M.id || L.id, a, b, t: M.dateClosed || L.dateClosed, bo, c: typeof comp === 'string' ? comp : '' };
+      const pair = (t) => { const cs = (t.boxes || []).flatMap(x => x.cells || []).filter(c => c.active !== false && c.odd > 1);
+        const c1 = cs.find(c => String(c.oppNumber) === '1'), c2 = cs.find(c => String(c.oppNumber) === '2');
+        return (c1 && c2) ? [c1.odd, c2.odd] : (cs.length === 2 ? [cs[0].odd, cs[1].odd] : null); };
+      for (const t of (M.eventTables || [])) {
+        const n = String(t.name || '').trim();
+        let mm;
+        if (/^(víťaz|vítěz) zápasu$/i.test(n)) { const p = pair(t); if (p) m.w = p; }
+        else if ((mm = n.match(/^(víťaz|vítěz) (\d)\. mapy$/i))) { const p = pair(t); if (p) m['m' + mm[2]] = p; }
+        else if (/^počet m[áa]p v zápase$/i.test(n)) {
+          const rows = {};
+          (t.boxes || []).flatMap(x => x.cells || []).filter(c => c.active !== false && c.odd > 1).forEach(c => {
+            const line = num(c.name); if (line == null) return; const k = String(line); rows[k] = rows[k] || [line, null, null];
+            if (/menej|méně|under/i.test(c.name)) rows[k][1] = c.odd; else if (/viac|více|over/i.test(c.name)) rows[k][2] = c.odd; });
+          m.tot = Object.values(rows).filter(r => r[1] && r[2]).sort((x, y) => x[0] - y[0]);
+        } else if (/^počet vyhran[ýy]ch m[áa]p t[íý]mu$/i.test(n)) {
+          m.tm = [];
+          (t.boxes || []).forEach((x, bi) => {
+            const side = bi === 0 ? 'a' : 'b';
+            const rows = {};
+            (x.cells || []).filter(c => c.active !== false && c.odd > 1).forEach(c => { const line = num(c.name); if (line == null) return; const k = String(line);
+              rows[k] = rows[k] || [side, line, null, null]; if (/menej|méně|under/i.test(c.name)) rows[k][2] = c.odd; else if (/viac|více|over/i.test(c.name)) rows[k][3] = c.odd; });
+            Object.values(rows).filter(r => r[2] && r[3]).forEach(r => m.tm.push(r));
+          });
+        } else if (/^(presný výsledok|přesný výsledek) na mapy$/i.test(n)) {
+          m.cs = {};
+          (t.boxes || []).flatMap(x => x.cells || []).filter(c => c.active !== false && c.odd > 1 && /^\d:\d$/.test(String(c.name).trim())).forEach(c => { m.cs[String(c.name).trim()] = c.odd; });
+        }
+      }
+      if (m.w) out.push(m);
+      await sleep(120);
+    }
+    const payload = { v: 1, src: 'tipsport', host: location.hostname, at: new Date().toISOString(), m: out };
+    const url = APP + '/#tip=' + b64(JSON.stringify(payload));
+    say((cz ? `hotovo: ${out.length} zápasů, posílám do aplikace...` : `hotovo: ${out.length} zápasov, posielam do aplikácie...`));
+    if (PV.w && !PV.w.closed) { PV.w.location.href = url; setTimeout(() => box.remove(), 4000); }
+    else location.href = url;
+  } catch (e) {
+    say((cz ? 'chyba: ' : 'chyba: ') + e.message);
+    if (PV.w && !PV.w.closed) { try { PV.w.close(); } catch (x) {} }
+  }
+})();
