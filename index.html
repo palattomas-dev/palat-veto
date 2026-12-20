@@ -6507,6 +6507,7 @@ function anaCompute(m, e, flipE, sh, source, hl) {
   if (source === 'bo3') warn.push(en ? 'No HLTV data: map stats from bo3.gg (no H2H, no HLTV form).' : 'Bez dat z HLTV: mapy z bo3.gg (bez H2H a formy z HLTV).');
   if (e.bo3Rating && !e.bo3Rating.ok) warn.push(en ? `bo3.gg rating not used (few maps: ${e.bo3Rating.nA ?? '?'} / ${e.bo3Rating.nB ?? '?'}), win chance from map stats only.` : `Hodnocení bo3.gg nepoužito (málo map: ${e.bo3Rating.nA ?? '?'} / ${e.bo3Rating.nB ?? '?'}), šance jen z map statistik.`);
   if (sh && sh.err) warn.push(sh.err);
+  if (pA === 0.5 && (!s.probSource || s.probSource === 'model')) warn.push(en ? 'Model gives exactly 50 %: too little data, ignore the model columns.' : 'Model dává přesně 50 %: málo dat, sloupce modelu ignoruj.');
   if (pA != null && fp('w') != null && Math.abs(pA - fp('w')) >= 0.12) warn.push(en ? `Model and market differ by ${Math.round(Math.abs(pA - fp('w')) * 100)} pp: check roster changes and form.` : `Model a trh se liší o ${Math.round(Math.abs(pA - fp('w')) * 100)} p. b.: ověř změny sestav a formu.`);
   if (hl && hl.A) {
     const L = hl.A.split('\n').map(x => x.trim());
@@ -6645,8 +6646,8 @@ function anaRender() {
         ${td(anaPct(r.pMarket) + (r.mSrc ? `<br><span style="color:var(--text3)">${E(r.mSrc)}</span>` : ''))}${td(anaPct(r.pModel))}
         ${td(diff == null ? '-' : `<span style="color:${Math.abs(diff) >= 0.08 ? 'var(--yellow)' : 'var(--text2)'}">${(diff >= 0 ? '+' : '') + (diff * 100).toFixed(1)} p. b.</span>`)}
         ${td(anaPct(r.margin))}${td(vetoTxt)}
-        ${td(r.bestEv ? `<span style="color:${anaEvCol(r.bestEv.ev)}">${anaEvTxt(r.bestEv.ev)}</span> ${E(r.bestEv.mk)}: ${E(r.bestEv.sel)} @${r.bestEv.odd.toFixed(2)}` : '-')}
-        ${td(r.bestEvm ? `<span style="color:${anaEvCol(r.bestEvm.evm)}">${anaEvTxt(r.bestEvm.evm)}</span> ${E(r.bestEvm.mk)}: ${E(r.bestEvm.sel)} @${r.bestEvm.odd.toFixed(2)}` : '-')}</tr>`;
+        ${td(r.bestEv ? `<span style="color:${anaEvCol(r.bestEv.ev)}">${anaEvTxt(r.bestEv.ev)}</span> ${E(r.bestEv.mk)}: ${E(r.bestEv.sel)} (${r.bestEv.odd.toFixed(2)})` : '-')}
+        ${td(r.bestEvm ? `<span style="color:${anaEvCol(r.bestEvm.evm)}">${anaEvTxt(r.bestEvm.evm)}</span> ${E(r.bestEvm.mk)}: ${E(r.bestEvm.sel)} (${r.bestEvm.odd.toFixed(2)})` : '-')}</tr>`;
     }
     h += tbl(`<tr>${th(en ? 'Match' : 'Zápas')}${th(en ? 'Market: team A' : 'Trh: tým A')}${th(en ? 'Model: team A' : 'Model: tým A')}${th(en ? 'Model - market' : 'Model - trh')}${th(en ? 'Tipsport margin' : 'Marže Tipsport')}${th(en ? 'Veto (maps)' : 'Veto (mapy)')}${th(en ? 'Best EV vs market' : 'Nejlepší EV proti trhu')}${th(en ? 'Best EV vs model' : 'Nejlepší EV proti modelu')}</tr>${ov}`);
     h += `<div class="v3-sec-hd" style="margin-top:14px"><div class="v3-sec-title">${en ? '3 most probable bets per match' : '3 nejpravděpodobnější sázky u každého zápasu'}</div></div>`;
@@ -6714,7 +6715,7 @@ async function anaExcel() {
     const v = r.veto || {};
     ov.push([r.a + ' - ' + r.b, r.when, r.c, r.fmt, r.source === 'hltv' ? 'HLTV' : 'bo3.gg', n(r.margin), n(r.pMarket), r.mSrc || '', n(r.pModel), r.pModel != null && r.pMarket != null ? r.pModel - r.pMarket : null,
       v.m1 || '', v.m2 || '', v.dec || '', r.bestEv ? r.bestEv.ev : null, r.bestEv ? `${r.bestEv.mk}: ${r.bestEv.sel}` : '', r.bestEv ? r.bestEv.odd : null,
-      r.bestEvm ? r.bestEvm.evm : null, r.bestEvm ? `${r.bestEvm.mk}: ${r.bestEvm.sel}` : '', r.bestEvm ? r.bestEvm.odd : null, r.entryId, (r.warn || []).join(' | ')]);
+      r.bestEvm ? r.bestEvm.evm : null, r.bestEvm ? `${r.bestEvm.mk}: ${r.bestEvm.sel}` : '', r.bestEvm ? r.bestEvm.odd : null, String(r.entryId), (r.warn || []).join(' | ')]);
   }
   X.utils.book_append_sheet(wb, sheet(ov, [34, 14, 22, 7, 9, 10, 10, 22, 10, 10, 11, 11, 10, 12, 34, 7, 12, 34, 7, 15, 80], [5, 6, 8], [9, 13, 16], [15, 18], 5), en ? 'Overview' : 'Přehled');
   const t3 = [[en ? '3 most probable bets per match (by market fair probability)' : '3 nejpravděpodobnější sázky u každého zápasu (podle férové šance trhu)'], [note], [],
