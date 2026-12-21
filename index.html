@@ -6764,6 +6764,74 @@ async function anaExcel() {
     en ? ['Match', 'Market', 'Bet', 'Tipsport odds', '1/odds', 'Fair (market)', 'Model', 'EV market', 'EV model', 'Fair price'] : ['Zápas', 'Trh', 'Sázka', 'Kurz Tipsport', '1/kurz', 'Férově (trh)', 'Model', 'EV trh', 'EV model', 'Férová cena']];
   for (const r of R.rows) { if (r.err || !r.rows) continue; r.rows.forEach(x => mk.push([r.a + ' - ' + r.b, anaTr(x.mk), anaTr(x.sel), x.odd, 1 / x.odd, n(x.fair), n(x.model), n(x.ev), n(x.evm), anaTr(x.how)])); mk.push([]); }
   X.utils.book_append_sheet(wb, sheet(mk, [34, 30, 30, 12, 9, 12, 10, 10, 10, 36], [4, 5, 6], [7, 8], [3], 4), en ? 'Markets' : 'Trhy');
+  // one sheet per match: the full analysis (inputs, probabilities, veto with reasons, map stats, markets, warnings)
+  const H = loadHistoryArr(), used = new Set(wb.SheetNames.map(x => x.toLowerCase()));
+  const strip = (t) => String(t == null ? '' : t).replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
+  const L = en ? { info: 'Match', start: 'Start', tour: 'Tournament', fmt: 'Format', src: 'Map data', id: 'History id', prob: 'Win probability', team: 'Team', market: 'Market (fair)', model: 'Model', tip: 'Tipsport odds', imp: '1/odds', how: 'How the model got it', rating: 'bo3.gg rating', maps: 'maps (12 months)', vrs: 'VRS rank', veto: 'Veto prediction', step: 'Step', act: 'Action', map: 'Map', by: 'Team', why: 'Reason', mapProb: 'Map win chance (model, team A)', mstats: 'Map stats (HLTV/bo3.gg, last 3 months)', conf: 'confidence', played: 'maps', wr: 'win %', pick: 'pick %', ban: 'ban %', top: '3 most probable bets', all: 'All Tipsport markets', warn: 'Warnings', bet: 'Bet', mk: 'Market', none: 'none', actual: 'Result' }
+    : { info: 'Zápas', start: 'Začátek', tour: 'Turnaj', fmt: 'Formát', src: 'Data map', id: 'ID v historii', prob: 'Šance na výhru', team: 'Tým', market: 'Trh (férově)', model: 'Model', tip: 'Kurz Tipsport', imp: '1/kurz', how: 'Jak to model spočítal', rating: 'Hodnocení bo3.gg', maps: 'map (12 měsíců)', vrs: 'VRS pořadí', veto: 'Predikce veta', step: 'Krok', act: 'Akce', map: 'Mapa', by: 'Tým', why: 'Důvod', mapProb: 'Šance na mapu (model, tým A)', mstats: 'Statistiky map (HLTV/bo3.gg, poslední 3 měsíce)', conf: 'confidence', played: 'map', wr: 'výhry %', pick: 'pick %', ban: 'ban %', top: '3 nejpravděpodobnější sázky', all: 'Všechny trhy Tipsportu', warn: 'Varování', bet: 'Sázka', mk: 'Trh', none: 'žádná', actual: 'Výsledek' };
+  const ACT = en ? { BAN: 'ban', PICK: 'pick', PUNISH: 'pick (punish)', LEFT: 'left over (decider)' } : { BAN: 'ban', PICK: 'pick', PUNISH: 'pick (trest)', LEFT: 'zbývá (decider)' };
+  R.rows.forEach((r, ri) => {
+    if (r.err) return;
+    const e = H.find(x => x.id === r.entryId) || {};
+    const s = e.snapshot || {}, br = e.bo3Rating || null, fl = !!r.flipE;
+    const oA = (p) => p == null || !isFinite(p) ? null : (fl ? 1 - p : p);
+    const tipW = (r.rows || []).filter(x => /Vítěz zápasu|Match winner/.test(x.mk));
+    const aoa = [[`${r.a} - ${r.b}`], [note], [],
+      [L.start, r.when], [L.tour, r.c], [L.fmt, r.fmt], [L.src, r.source === 'hltv' ? 'HLTV' : 'bo3.gg'], [L.id, String(r.entryId)]];
+    if (e.actual && (e.actual.map1 || e.actual.decider)) {
+      const a = e.actual;
+      aoa.push([L.actual, `${a.winner || ''} ${a.score ? a.score.t1 + ':' + a.score.t2 : ''} · ${[a.map1, a.map2, a.map3, a.map4, a.decider].filter(x => x && x !== 'NONE').join(', ')}`]);
+    }
+    aoa.push([], [L.prob], [L.team, L.market, L.model, L.tip, L.imp]);
+    const tA = tipW.find(x => x.sel === r.a), tB = tipW.find(x => x.sel === r.b);
+    aoa.push([r.a, n(r.pMarket), n(r.pModel), tA ? tA.odd : null, tA ? 1 / tA.odd : null]);
+    aoa.push([r.b, r.pMarket != null ? 1 - r.pMarket : null, r.pModel != null ? 1 - r.pModel : null, tB ? tB.odd : null, tB ? 1 / tB.odd : null]);
+    aoa.push([L.how, (anaTr(r.mSrc) || '-') + ' / ' + (r.probSource || '-')]);
+    if (br) aoa.push([L.rating, `${e.team1}: ${br.ratingA != null ? Math.round(br.ratingA) : '-'} (${br.nA ?? '?'} ${L.maps}), ${e.team2}: ${br.ratingB != null ? Math.round(br.ratingB) : '-'} (${br.nB ?? '?'} ${L.maps})${br.ok ? '' : (en ? ', not used' : ', nepoužito')}`]);
+    if (s.vrs) aoa.push([L.vrs, `${e.team1}: ${(s.vrs.a && s.vrs.a.rank) || '-'}, ${e.team2}: ${(s.vrs.b && s.vrs.b.rank) || '-'}`]);
+    aoa.push([], [L.veto], [L.step, L.act, L.map, L.by, L.why]);
+    const steps = (e.prediction && e.prediction.steps) || [], reas = e.reasons || [];
+    steps.forEach((st, i) => {
+      const rs = reas[i] && reas[i].map === st.map ? reas[i] : reas.find(x => x.map === st.map && x.action === st.action);
+      aoa.push([i + 1, ACT[st.action] || st.action, st.map, st.action === 'LEFT' ? '' : st.team, rs ? strip(rs.text) : '']);
+    });
+    if (e.prediction && e.prediction.map2Alt) aoa.push(['', en ? 'alternative map 2' : 'alternativa 2. mapy', e.prediction.map2Alt]);
+    const mp = (s.maps || []).map(x => [x.name, oA(x.p1)]);
+    if (mp.length) {
+      aoa.push([], [L.mapProb], [L.map, r.a]);
+      mp.forEach(x => aoa.push([x[0], x[1]]));
+      if (s.pDecider != null) aoa.push([(en ? 'decider ' : 'decider ') + ((r.veto && r.veto.dec) || ''), oA(s.pDecider)]);
+    }
+    const mc = e.mapConf || {};
+    if (Object.keys(mc).length) {
+      aoa.push([], [L.mstats], [L.map, `${e.team1} ${L.conf}`, L.played, L.wr, L.pick, L.ban, `${e.team2} ${L.conf}`, L.played, L.wr, L.pick, L.ban]);
+      Object.entries(mc).forEach(([m, v]) => aoa.push([m, v.t1 ?? null, v.t1Played ?? null, v.t1Wr != null ? Math.round(v.t1Wr * 10) / 10 : null, v.t1Fp ?? null, v.t1Fb ?? null, v.t2 ?? null, v.t2Played ?? null, v.t2Wr != null ? Math.round(v.t2Wr * 10) / 10 : null, v.t2Fp ?? null, v.t2Fb ?? null]));
+    }
+    aoa.push([], [L.top], [L.mk, L.bet, L.tip, L.market, L.model, en ? 'EV market' : 'EV trh', en ? 'EV model' : 'EV model']);
+    const topStart = aoa.length;
+    (r.top3 || []).forEach(x => aoa.push([anaTr(x.mk), anaTr(x.sel), x.odd, n(x.fair), n(x.model), n(x.ev), n(x.evm)]));
+    const topEnd = aoa.length;
+    aoa.push([], [L.all], [L.mk, L.bet, L.tip, L.market, L.model, en ? 'EV market' : 'EV trh', en ? 'EV model' : 'EV model', en ? 'Fair price' : 'Férová cena']);
+    const allStart = aoa.length;
+    (r.rows || []).forEach(x => aoa.push([anaTr(x.mk), anaTr(x.sel), x.odd, n(x.fair), n(x.model), n(x.ev), n(x.evm), anaTr(x.how)]));
+    const allEnd = aoa.length;
+    aoa.push([], [L.warn]);
+    if ((r.warn || []).length) r.warn.forEach(w => aoa.push([anaTr(w)])); else aoa.push([L.none]);
+    const ws = X.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [26, 30, 16, 16, 60, 12, 12, 10, 10, 10, 10].map(w => ({ wch: w }));
+    const fmtCell = (r0, c, z) => { const a = X.utils.encode_cell({ r: r0, c }); if (ws[a] && typeof ws[a].v === 'number') ws[a].z = z; };
+    for (let i = 0; i < aoa.length; i++) {
+      const row = aoa[i];
+      if (row[0] === r.a || row[0] === r.b) { fmtCell(i, 1, '0.0%'); fmtCell(i, 2, '0.0%'); fmtCell(i, 3, '0.00'); fmtCell(i, 4, '0.0%'); }
+    }
+    for (let i = topStart; i < topEnd; i++) { fmtCell(i, 2, '0.00'); [3, 4].forEach(c => fmtCell(i, c, '0.0%')); [5, 6].forEach(c => fmtCell(i, c, '+0.0%;-0.0%;0.0%')); }
+    for (let i = allStart; i < allEnd; i++) { fmtCell(i, 2, '0.00'); [3, 4].forEach(c => fmtCell(i, c, '0.0%')); [5, 6].forEach(c => fmtCell(i, c, '+0.0%;-0.0%;0.0%')); }
+    aoa.forEach((row, i) => { if (mp.length && row.length === 2 && typeof row[1] === 'number' && row[1] <= 1 && i > 10) fmtCell(i, 1, '0.0%'); });
+    let name = `${ri + 1} ${r.a}-${r.b}`.replace(/[\[\]:*?\/\\]/g, ' ').slice(0, 31).trim();
+    while (used.has(name.toLowerCase())) name = name.slice(0, 28) + '_' + ri;
+    used.add(name.toLowerCase());
+    X.utils.book_append_sheet(wb, ws, name);
+  });
   const d = isFinite(at) ? at : new Date();
   X.writeFile(wb, `CS2 Tipsport analyza ${d.getFullYear()}-${_pad2(d.getMonth() + 1)}-${_pad2(d.getDate())} ${_pad2(d.getHours())}${_pad2(d.getMinutes())}.xlsx`);
 }
