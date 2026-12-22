@@ -6565,7 +6565,11 @@ function anaStoreMarkets(entryId, m, rep, tipAt, src) {
   if (e.tipsport.mk && (late || (e.actual && e.actual.map1))) return false;
   const odds = {};
   ['m1', 'm2', 'm3', 'm4', 'm5', 'tot', 'tm', 'cs'].forEach(k => { const v = m[k]; if (v && (Array.isArray(v) ? v.length : Object.keys(v).length)) odds[k] = v; });
-  if (!Object.keys(odds).length) return false;
+  if (!Object.keys(odds).length) {            // BO1: only the match winner is listed, keep at least the bet flag
+    if (!m.bet || late || JSON.stringify(e.tipsport.bet) === JSON.stringify(m.bet)) return false;
+    e.tipsport.bet = m.bet;
+    try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); return true; } catch (x) { console.error('anaStoreMarkets save', x); return false; }
+  }
   const r4 = (x) => Math.round(x * 1e4) / 1e4;
   const model = {}, fair = {};
   ((rep && rep.rows) || []).forEach(x => { if (!/^\d:\d$/.test(x.sel)) return; if (x.model != null) model[x.sel] = r4(x.model); if (x.fair != null) fair[x.sel] = r4(x.fair); });
@@ -6913,7 +6917,9 @@ function anaRender() {
       const old = ok && r.tipAt && r.tipAt !== T.at;
       const diff = ok && r.pModel != null && r.pMarket != null ? r.pModel - r.pMarket : null, v = (ok && r.veto) || {};
       const mark = b ? `<span title="${en ? 'star or ticket on Tipsport' : 'hvězdička nebo tiket na Tipsportu'}" style="color:#f5a623">★${b.n ? ' ' + b.n + (en ? (b.n === 1 ? ' ticket' : ' tickets') : (b.n === 1 ? ' tiket' : b.n < 5 ? ' tikety' : ' tiketů')) : ''}</span> ` : '';
-      const srcTxt = (H[m.id] || (ok && r.source === 'hltv')) ? '<span style="color:var(--green)">HLTV</span>' : 'bo3.gg';
+      const srcTxt = ok && H[m.id] && r.source !== 'hltv'
+        ? `<span style="color:var(--green)">HLTV</span> <span title="${en ? 'The HLTV data came after the scan. Tick the match and scan again to use it.' : 'Data z HLTV přišla až po skenu. Zaškrtni zápas a naskenuj ho znovu, ať se použijí.'}">${en ? '(scan used bo3.gg)' : '(sken ještě z bo3.gg)'}</span>`
+        : (H[m.id] || (ok && r.source === 'hltv')) ? '<span style="color:var(--green)">HLTV</span>' : 'bo3.gg';
       let x = `<tr style="${past ? 'opacity:.5' : ''}">${td(past ? '' : `<input type="checkbox" ${sel.has(m.id) ? 'checked' : ''} onchange="anaToggle('${E(m.id)}',this.checked)">`)}
         ${td(`<b>${E(m.a)}</b> - ${E(m.b)}<br>${mark}${small(`${dt(m.t)} · BO${m.bo} · ${E(m.c)}${past ? (en ? ' · started' : ' · už začal') : ''}`)}`)}
         ${td(`${m.w[0].toFixed(2)} / ${m.w[1].toFixed(2)}`, 'white-space:nowrap')}
@@ -6947,7 +6953,7 @@ function anaRender() {
   h += `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-top:18px;line-height:1.8">${en ? 'Data for backtests' : 'Data pro backtesty'}: ${cst.n ? (en
     ? `exact-score odds in history: ${cst.n} BO3, with a result ${cst.done} of ${ANA_CS_GOAL} needed for the test.`
     : `kurzy na přesný výsledek v historii: ${cst.n} BO3, z toho s výsledkem ${cst.done} (pro test je potřeba ${ANA_CS_GOAL}).`) : ''}
-    <span id="ana-raw-info">${E(anaRawText())}</span> <a href="#" onclick="event.preventDefault();anaRawExport()">${en ? 'download all odds (JSON)' : 'stáhnout všechny kurzy (JSON)'}</a></div>`;
+    <span id="ana-raw-info">${E(anaRawText())}</span> <a href="#" style="color:var(--accent,#3d6fff)" onclick="event.preventDefault();anaRawExport()">${en ? 'download all odds (JSON)' : 'stáhnout všechny kurzy (JSON)'}</a></div>`;
   box.innerHTML = h;
   anaScanBtn();
 }
