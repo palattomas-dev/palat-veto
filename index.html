@@ -1244,17 +1244,17 @@ Team B
 <!-- ══ TAB: SKENER TIPSPORT (v4.4) ══ -->
 <div id="tab-scanner" style="display:none">
   <div id="ana-box"></div>
-  <div style="height:1px;background:var(--brd2);margin:24px 0 16px"></div>
-  <div class="v3-sec-hd"><div class="v3-sec-title" id="scan-title">Rychlý sken vloženého výpisu z Tipsportu (jen kurzy na vítěze)</div></div>
+  <details id="scan-manual" style="margin-top:22px;border-top:1px solid var(--brd2);padding-top:12px">
+  <summary id="scan-title" style="cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--text2)">Ruční vložení výpisu bez záložky (jen kurzy na vítěze)</summary>
   <div class="v3-card-detail" id="scan-intro" style="margin:6px 0 12px"></div>
   <textarea id="scan-raw" rows="8" style="width:100%;background:var(--bg);border:1px solid var(--brd2);border-radius:8px;padding:10px 12px;color:var(--text);font-family:var(--mono);font-size:11px;outline:none" oninput="scanParse()"></textarea>
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0">
     <button class="v3-export-btn" id="scan-btn" style="font-size:11px;padding:8px 14px" onclick="scanRun()"></button>
     <label style="font-family:var(--mono);font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center"><input type="checkbox" id="scan-force"> <span id="scan-force-lbl"></span></label>
-    <span id="scan-quota" style="font-family:var(--mono);font-size:10px;color:var(--text3)"></span>
   </div>
   <div id="scan-msg" style="font-family:var(--mono);font-size:11px;color:var(--text2);margin-bottom:8px"></div>
   <div id="scan-table" style="overflow-x:auto"></div>
+  </details>
 </div><!-- #tab-scanner -->
 
 <!-- ══ DETAIL MODAL ══ -->
@@ -6157,7 +6157,7 @@ function probRecalc(id) {
 // The batch then: fills finished results from the bo3.gg feed, runs the normal analysis for every match (HLTV data,
 // or bo3.gg map stats when HLTV is missing) so it is saved in history, adds the OddsPapi fair price, and builds the
 // report (model vs market vs Tipsport, EV, 3 most probable bets) with an Excel download. Data analysis only.
-const ANA_TIP_KEY = 'vp_ana_tip', ANA_HLTV_KEY = 'vp_ana_hltv', ANA_LAST_KEY = 'vp_ana_last', ANA_SEL_KEY = 'vp_ana_sel';
+const ANA_TIP_KEY = 'vp_ana_tip', ANA_HLTV_KEY = 'vp_ana_hltv', ANA_LAST_KEY = 'vp_ana_last', ANA_SEL_KEY = 'vp_ana_sel', ANA_AUTO_KEY = 'vp_ana_auto';
 const ANA_HLTV_ORIGIN = 'https://www.hltv.org';
 const ANA_APP_FALLBACK = 'https://palat-veto.palat-tomas.workers.dev';
 let _anaBusy = false;
@@ -6185,6 +6185,7 @@ function anaReceiveTip(p) {
     if (!x || !x.a || !x.b || !anaPair(x.w)) continue;
     const m = { id: String(x.id).slice(0, 20), a: String(x.a).slice(0, 60), b: String(x.b).slice(0, 60), t: String(x.t || ''), bo: [1, 3, 5].includes(+x.bo) ? +x.bo : 3,
       c: String(x.c || '').slice(0, 80), w: anaPair(x.w) };
+    if (x.bet && (x.bet.s || +x.bet.n > 0)) m.bet = { s: !!x.bet.s, n: Math.max(0, Math.min(99, +x.bet.n || 0)) };
     ['m1', 'm2', 'm3', 'm4', 'm5'].forEach(k => { const v = anaPair(x[k]); if (v) m[k] = v; });
     if (Array.isArray(x.tot)) m.tot = x.tot.filter(r => Array.isArray(r) && isFinite(+r[0]) && anaOdd(r[1]) && anaOdd(r[2])).map(r => [+r[0], anaOdd(r[1]), anaOdd(r[2])]);
     if (Array.isArray(x.tm)) m.tm = x.tm.filter(r => Array.isArray(r) && (r[0] === 'a' || r[0] === 'b') && isFinite(+r[1]) && anaOdd(r[2]) && anaOdd(r[3])).map(r => [r[0], +r[1], anaOdd(r[2]), anaOdd(r[3])]);
@@ -6197,10 +6198,13 @@ function anaReceiveTip(p) {
   const H = anaGet(ANA_HLTV_KEY, {}), keep = {};
   clean.forEach(x => { if (H[x.id]) keep[x.id] = H[x.id]; });
   anaPut(ANA_HLTV_KEY, keep);
-  anaPut(ANA_SEL_KEY, clean.filter(x => !isFinite(Date.parse(x.t)) || Date.parse(x.t) > Date.now()).map(x => x.id));
+  anaPut(ANA_SEL_KEY, clean.filter(x => anaUpcoming(x) && !x.bet).map(x => x.id));
+  anaRefreshStored(clean, String(p.at || ''));
+  tipDbSave(p).then(() => anaRawInfo()).catch(e => console.error('tipDbSave', e));
   anaRender();
-  anaMsg(anaEn() ? `Loaded ${clean.length} CS2 matches from Tipsport. Next: open HLTV (optional) and run the analysis.`
-    : `Z Tipsportu načteno zápasů CS2: ${clean.length}. Dál: otevři HLTV (volitelné) a spusť analýzu.`);
+  const nb = clean.filter(x => x.bet).length;
+  anaMsg(anaEn() ? `Loaded ${clean.length} CS2 matches from Tipsport${nb ? `, ${nb} of them already bet on` : ''}. Next: open the HLTV match list and click the same bookmark.`
+    : `Z Tipsportu načteno zápasů CS2: ${clean.length}${nb ? `, z toho už vsazeno: ${nb}` : ''}. Dál: otevři seznam zápasů na HLTV a klikni na stejnou záložku.`);
   if (miss.length) anaMsg((anaEn() ? `Loaded ${clean.length} matches. Not loaded (no detail or no winner odds): ` : `Načteno zápasů: ${clean.length}. Nenačteno (bez detailu nebo bez kurzu na vítěze): `) + miss.join(', '));
 }
 function anaReceiveHltv(p) {
@@ -6221,7 +6225,92 @@ function anaReceiveHltv(p) {
   }
   anaPut(ANA_HLTV_KEY, H);
   anaRender();
-  anaMsg(anaEn() ? `HLTV data received for ${n} matches.` : `Data z HLTV přijata, zápasů: ${n}.`);
+  const nf = (Array.isArray(p.notFound) ? p.notFound : []).slice(0, 20).map(x => String(x).slice(0, 80));
+  const tail = nf.length ? (anaEn() ? ` Not on HLTV (bo3.gg is used): ${nf.join(', ')}.` : ` Na HLTV nejsou (použije se bo3.gg): ${nf.join(', ')}.`) : '';
+  anaMsg((anaEn() ? `HLTV data received for ${n} matches.` : `Data z HLTV přijata, zápasů: ${n}.`) + tail);
+  if (anaAuto() && anaScanList().length) setTimeout(() => anaRun(), 800);
+}
+const anaUpcoming = (m) => { const t = Date.parse(m.t); return !isFinite(t) || t > Date.now(); };
+const anaAuto = () => anaGet(ANA_AUTO_KEY, true) !== false;
+// what "Scan N matches" runs on: ticked matches of the last Tipsport load that have not started
+function anaScanList() { const T = anaGet(ANA_TIP_KEY, null), sel = anaSelected(); return T ? T.m.filter(m => sel.includes(m.id) && anaUpcoming(m)) : []; }
+function anaWant() { const T = anaGet(ANA_TIP_KEY, null); return T ? T.m.filter(anaUpcoming).map(m => ({ q: m.id, a: [m.a], b: [m.b], t: Date.parse(m.t) || 0 })) : []; }
+// New Tipsport odds for matches that already are in history (bet ones too) are saved at once, without any API call.
+function anaRefreshStored(list, at) {
+  const H = anaGet(ANA_HLTV_KEY, {});
+  for (const m of list) {
+    if (!anaUpcoming(m)) continue;
+    try {
+      const e = anaFindEntry(m, H[m.id]);
+      if (!e || !e.tipsport) continue;
+      anaStoreMarkets(e.id, m, anaCompute(m, e, !!e.tipsport.flip, null, e.tipsport.source || '', null), at);
+    } catch (x) { console.error('anaRefreshStored', m.id, x); }
+  }
+}
+
+// ── all Tipsport markets as listed (rounds, handicaps, pistols too), kept in IndexedDB for later backtests ──
+function tipDbOpen() {
+  return new Promise((res, rej) => {
+    const q = indexedDB.open('vp-tip-odds', 1);
+    q.onupgradeneeded = () => { const st = q.result.createObjectStore('snap', { keyPath: 'k' }); st.createIndex('id', 'id'); };
+    q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
+  });
+}
+async function tipDbAll() {
+  const db = await tipDbOpen();
+  try { return await new Promise((res, rej) => { const q = db.transaction('snap').objectStore('snap').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); }); }
+  finally { db.close(); }
+}
+// one snapshot per match and load, only when some price has changed since the previous one
+async function tipDbSave(p) {
+  const items = (p.m || []).filter(x => x && x.id != null && Array.isArray(x.raw) && x.raw.length && JSON.stringify(x.raw).length < 60000);
+  if (!items.length) return 0;
+  const last = {};
+  (await tipDbAll()).forEach(r => { if (!last[r.id] || last[r.id].at < r.at) last[r.id] = r; });
+  const db = await tipDbOpen();
+  let n = 0;
+  try {
+    await new Promise((res, rej) => {
+      const tx = db.transaction('snap', 'readwrite'), st = tx.objectStore('snap');
+      for (const x of items) {
+        const id = String(x.id), at = String(p.at || new Date().toISOString());
+        if (last[id] && JSON.stringify(last[id].raw) === JSON.stringify(x.raw)) continue;
+        st.put({ k: id + '|' + at, id, at, host: String(p.host || ''), a: String(x.a), b: String(x.b), t: String(x.t || ''), bo: +x.bo || null, c: String(x.c || ''), raw: x.raw });
+        n++;
+      }
+      tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error);
+    });
+  } finally { db.close(); }
+  return n;
+}
+async function anaRawInfo() {
+  try { const A = await tipDbAll(); window._tipRaw = { snaps: A.length, matches: new Set(A.map(x => x.id)).size }; } catch (e) { window._tipRaw = null; }
+  const el = document.getElementById('ana-raw-info'); if (el) el.textContent = anaRawText();
+}
+function anaRawText() {
+  const r = window._tipRaw; if (!r) return '';
+  return anaEn() ? `Raw odds of all markets: ${r.matches} matches, ${r.snaps} snapshots.` : `Surové kurzy všech trhů: zápasů ${r.matches}, uložených stavů ${r.snaps}.`;
+}
+// JSON for a backtest: every snapshot plus the result with map scores from the bo3.gg feed (oriented to Tipsport team A)
+async function anaRawExport() {
+  const A = await tipDbAll();
+  if (!A.length) { anaMsg(anaEn() ? 'No raw odds saved yet.' : 'Zatím nejsou uložené žádné surové kurzy.'); return; }
+  let rows = [];
+  try { rows = await bo3DbAll(await bo3DbOpen()); } catch (e) { rows = []; }
+  const results = {};
+  A.forEach(x => {
+    if (results[x.id] !== undefined) return;
+    const t = Date.parse(x.t);
+    const r = rows.filter(r => Math.abs(Date.parse(r[1]) - t) < 1.5 * 864e5 && ((sharpSame(r[7], x.a) && sharpSame(r[8], x.b)) || (sharpSame(r[7], x.b) && sharpSame(r[8], x.a))))
+      .sort((p, q) => Math.abs(Date.parse(p[1]) - t) - Math.abs(Date.parse(q[1]) - t))[0];
+    if (!r) { results[x.id] = null; return; }
+    const aFirst = sharpSame(r[7], x.a) || sharpSame(r[8], x.b);
+    results[x.id] = { winner: (r[4] === r[2]) === aFirst ? 'a' : 'b', tier: r[6], teamA: aFirst ? r[7] : r[8], teamB: aFirst ? r[8] : r[7],
+      maps: (r[11] || []).filter(g => g && g[0]).sort((p, q) => String(p[4]).localeCompare(String(q[4]))).map(g => ({ map: bo3MapName(g[0]), winner: g[1], loser: g[5] || null, winnerRounds: g[2], loserRounds: g[3] })) };
+  });
+  const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), format: 'raw = [[market, [[box, [[selection, odds, opp]]]]]]', snapshots: A, results })], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `tipsport_kurzy_${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function anaHandleHash() {
   const h = location.hash || '';
@@ -6235,29 +6324,56 @@ function anaHandleHash() {
     try { const p = JSON.parse(anaB64Dec(m[1])); if (p && p.src === 'hltv' && Array.isArray(p.m)) { showTab('scanner'); anaReceiveHltv(p); } } catch (e) { console.error('ana hltv', e); }
   } else if (h === '#wait') {
     clear(); showTab('scanner');
-    anaMsg(anaEn() ? 'Waiting for the data from the bookmark...' : 'Čekám na data ze záložky...');
+    anaMsg(anaEn() ? 'Waiting for the data from the bookmark, leave the other tab open...' : 'Čekám na data ze záložky, druhou kartu nech otevřenou...');
   }
 }
 window.addEventListener('hashchange', anaHandleHash);
+let _anaMsgSeen = '';
 window.addEventListener('message', (ev) => {
-  if (ev.origin !== ANA_HLTV_ORIGIN || !ev.data || ev.data.type !== 'palat-veto-hltv') return;
-  const p = ev.data.payload;
-  if (!p || p.src !== 'hltv' || !Array.isArray(p.m)) return;
-  try { ev.source.postMessage({ type: 'palat-veto-ack' }, ANA_HLTV_ORIGIN); } catch (e) {}
+  const d = ev.data;
+  if (!d || typeof d.type !== 'string' || !d.type.startsWith('palat-veto-')) return;
+  const isH = ev.origin === ANA_HLTV_ORIGIN, isT = /^https:\/\/(www\.)?tipsport\.(sk|cz)$/.test(ev.origin);
+  if (!isH && !isT) return;
+  const reply = (o) => { try { ev.source.postMessage(o, ev.origin); } catch (e) {} };
+  if (isH && d.type === 'palat-veto-want') { reply({ type: 'palat-veto-want-list', want: anaWant() }); return; }
+  if (d.type === 'palat-veto-progress') { anaMsg(String(d.text || '').slice(0, 200)); return; }
+  const p = d.payload;
+  if (!p || !Array.isArray(p.m)) return;
+  const ok = (isH && d.type === 'palat-veto-hltv' && p.src === 'hltv') || (isT && d.type === 'palat-veto-tip' && p.src === 'tipsport');
+  if (!ok) return;
+  reply({ type: 'palat-veto-ack' });
+  const key = p.src + '|' + p.at;            // the sender repeats until it gets the ack
+  if (_anaMsgSeen === key) return;
+  _anaMsgSeen = key;
   showTab('scanner');
-  anaReceiveHltv(p);
+  if (isH) anaReceiveHltv(p); else anaReceiveTip(p);
+});
+// another app tab has loaded new data: show it here too
+window.addEventListener('storage', (ev) => {
+  if ([ANA_TIP_KEY, ANA_HLTV_KEY, ANA_SEL_KEY, ANA_LAST_KEY].includes(ev.key) && !_anaBusy && document.getElementById('tab-scanner')?.style.display !== 'none') { try { anaRender(); } catch (e) {} }
 });
 
 // ── selection, HLTV ──
 function anaSelected() { return anaGet(ANA_SEL_KEY, []).map(String); }
-function anaToggle(id, on) { const s = new Set(anaSelected()); if (on) s.add(String(id)); else s.delete(String(id)); anaPut(ANA_SEL_KEY, [...s]); }
-function anaToggleAll(on) { const T = anaGet(ANA_TIP_KEY, null); anaPut(ANA_SEL_KEY, on && T ? T.m.map(x => x.id) : []); anaRender(); }
+function anaToggle(id, on) { const s = new Set(anaSelected()); if (on) s.add(String(id)); else s.delete(String(id)); anaPut(ANA_SEL_KEY, [...s]); anaScanBtn(); }
+// bet = false: matches without a bet, bet = true: the ones under the divider
+function anaToggleGroup(bet, on) {
+  const T = anaGet(ANA_TIP_KEY, null); if (!T) return;
+  const s = new Set(anaSelected());
+  T.m.filter(m => !!m.bet === bet && anaUpcoming(m)).forEach(m => { if (on) s.add(m.id); else s.delete(m.id); });
+  anaPut(ANA_SEL_KEY, [...s]); anaRender();
+}
+function anaScanBtn() {
+  const b = document.getElementById('ana-run'); if (!b) return;
+  const n = anaScanList().length;
+  b.textContent = _anaBusy ? (anaEn() ? 'Scanning...' : 'Skenuji...') : (anaEn() ? `▶ Scan ${n} match${n === 1 ? '' : 'es'}` : `▶ Skenovat ${n} ${n === 1 ? 'zápas' : n >= 2 && n <= 4 ? 'zápasy' : 'zápasů'}`);
+  b.disabled = _anaBusy || !n; b.style.opacity = b.disabled ? '.5' : '1';
+}
 function anaOpenHltv() {
   const T = anaGet(ANA_TIP_KEY, null);
   if (!T || !T.m.length) { anaMsg(anaEn() ? 'Load the matches from Tipsport first.' : 'Nejdřív načti zápasy z Tipsportu.'); return; }
-  const sel = anaSelected();
-  const want = T.m.filter(m => sel.includes(m.id)).map(m => ({ q: m.id, a: [m.a], b: [m.b], t: Date.parse(m.t) || 0 }));
-  if (!want.length) { anaMsg(anaEn() ? 'No match selected.' : 'Není vybraný žádný zápas.'); return; }
+  const want = anaWant();
+  if (!want.length) { anaMsg(anaEn() ? 'All loaded matches have started, load Tipsport again.' : 'Všechny načtené zápasy už začaly, načti Tipsport znovu.'); return; }
   window.open(`${ANA_HLTV_ORIGIN}/matches#palat=${anaB64Enc(JSON.stringify(want))}`, '_blank');
   anaMsg(anaEn() ? 'HLTV opened in a new tab: click the "Veto Predictor" bookmark there. The data comes back here automatically.'
     : 'HLTV se otevřelo v nové záložce: klikni tam na záložku „Veto Predictor“. Data se sem vrátí sama.');
@@ -6374,6 +6490,25 @@ async function anaAnalyzeOne(m, hl) {
   const ge = document.getElementById('global-error');
   return { err: (ge && ge.style.display !== 'none' && ge.innerText.trim()) || (anaEn() ? 'analysis did not finish' : 'analýza nedoběhla') };
 }
+// Runs the analysis again and puts the result into the existing pending entry (same id, note, CLV and saved odds), so the
+// history has no duplicate. Entries with hand-edited inputs, a result or CLV in the other team order are not touched.
+async function anaReanalyze(m, hl, oldId) {
+  const O0 = loadHistoryArr().find(e => e.id === oldId);
+  const flipOld = O0 && O0.tipsport ? !!O0.tipsport.flip : null, flipNew = !!(hl && hl.ms && hl.flip);
+  if (!O0 || (O0.actual && O0.actual.map1) || (O0.userInputs && O0.userInputs.editedAt) || (O0.clv && flipOld !== flipNew)) return { keep: true };
+  const r = await anaAnalyzeOne(m, hl);
+  if (r.err) return r;
+  const h = loadHistoryArr(), N = h.find(e => e.id === r.entryId), i = h.findIndex(e => e.id === oldId);
+  if (!N || i < 0) return r;
+  const O = h[i], M = { ...N, id: O.id, note: N.note || O.note || '' };
+  if (O.clv) M.clv = O.clv;
+  if (O.tipsport) M.tipsport = O.tipsport;
+  if (O.sharpMarket && flipOld === r.flip) M.sharpMarket = O.sharpMarket;
+  M.reanalyzedAt = new Date().toISOString();
+  h[i] = M;
+  localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h.filter(e => e.id !== N.id)));
+  return { ...r, entryId: O.id };
+}
 function anaFindEntry(m, hl) {
   const t0 = Date.parse(m.t);
   const h = loadHistoryArr();
@@ -6435,6 +6570,9 @@ function anaStoreMarkets(entryId, m, rep, tipAt, src) {
   if (Object.keys(model).length) mk.model = model;
   if (Object.keys(fair).length) mk.fair = fair;
   if (late) mk.late = true;
+  const old = e.tipsport.mk;
+  if (mk.fair) mk.fairAt = mk.at; else if (old && old.fair) { mk.fair = old.fair; mk.fairAt = old.fairAt || old.at; }
+  if (m.bet) e.tipsport.bet = m.bet;
   e.tipsport.mk = mk;
   try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); return true; } catch (x) { console.error('anaStoreMarkets save', x); return false; }
 }
@@ -6579,11 +6717,11 @@ async function anaRun() {
   const en = anaEn();
   const T = anaGet(ANA_TIP_KEY, null);
   if (!T || !T.m.length) { anaMsg(en ? 'Load the matches from Tipsport first (bookmark on tipsport.sk).' : 'Nejdřív načti zápasy z Tipsportu (záložka na tipsport.sk).'); return; }
-  const sel = anaSelected(), list = T.m.filter(m => sel.includes(m.id));
-  if (!list.length) { anaMsg(en ? 'No match selected.' : 'Není vybraný žádný zápas.'); return; }
+  const list = anaScanList();
+  if (!list.length) { anaMsg(en ? 'No upcoming match is ticked. If the list is old, load Tipsport again.' : 'Není zaškrtnutý žádný nadcházející zápas. Pokud je seznam starý, načti Tipsport znovu.'); return; }
   const redo = document.getElementById('ana-redo')?.checked;
   _anaBusy = true;
-  const btn = document.getElementById('ana-run'); if (btn) btn.disabled = true;
+  anaScanBtn();
   const H = anaGet(ANA_HLTV_KEY, {});
   const out = [], log = [];
   try {
@@ -6605,8 +6743,14 @@ async function anaRun() {
       const hl = H[m.id] || null;
       let sh;
       try { sh = await anaSharp(m, F); } catch (e) { sh = { err: 'OddsPapi: ' + e.message }; }
-      let entry = redo ? null : anaFindEntry(m, hl), source, flipE;
-      if (entry && !redo) {
+      let entry = anaFindEntry(m, hl), source, flipE, redone = null;
+      // new HLTV data for a match analysed only from bo3.gg, or an explicit repeat: analyse again into the same entry
+      if (entry && (redo || (hl && hl.ms && entry.tipsport && entry.tipsport.source === 'bo3'))) {
+        redone = await anaReanalyze(m, hl, entry.id);
+        if (redone.err) { log.push(`${m.a} - ${m.b}: ${redone.err}`); redone = null; } else if (redone.keep) redone = null;
+        if (redone) { source = redone.source; flipE = redone.flip; entry = { id: redone.entryId }; }
+      }
+      if (redone) { /* source, flipE and entry are set above */ } else if (entry) {
         source = entry.tipsport && entry.tipsport.source ? entry.tipsport.source : (entry.hasH2H || (entry.lineupFlags && Object.keys(entry.lineupFlags).length) ? 'hltv' : (hl ? 'hltv' : 'bo3'));
         if (entry.tipsport) flipE = !!entry.tipsport.flip;
         else if (sharpSame(entry.team1, m.a) || sharpSame(entry.team2, m.b)) flipE = false;
@@ -6621,18 +6765,20 @@ async function anaRun() {
       }
       const e = anaAttach(entry.id, m, flipE, sh, T.at, T.host, source);
       if (!e) { out.push({ id: m.id, a: m.a, b: m.b, t: m.t, c: m.c, err: 'history entry missing' }); continue; }
-      try { const rep1 = anaCompute(m, e, flipE, sh, source, hl); out.push(rep1); anaStoreMarkets(e.id, m, rep1, T.at); } catch (x) { console.error('anaCompute', x); out.push({ id: m.id, a: m.a, b: m.b, t: m.t, c: m.c, err: x.message }); }
+      try { const rep1 = anaCompute(m, e, flipE, sh, source, hl); rep1.at = new Date().toISOString(); rep1.tipAt = T.at; out.push(rep1); anaStoreMarkets(e.id, m, rep1, T.at); } catch (x) { console.error('anaCompute', x); out.push({ id: m.id, a: m.a, b: m.b, t: m.t, c: m.c, err: x.message }); }
     }
+    // keep the previous rows of matches that are still in the list but were not scanned now (typically the bet ones)
+    const prevRep = anaGet(ANA_LAST_KEY, null), ids = new Set(out.map(r => String(r.id)));
+    if (prevRep && Array.isArray(prevRep.rows)) prevRep.rows.forEach(r => { if (!ids.has(String(r.id)) && T.m.some(m => m.id === String(r.id))) { if (!r.at) { r.at = prevRep.at; r.tipAt = prevRep.tipAt; } out.push(r); } });
     const rep = { at: new Date().toISOString(), tipAt: T.at, host: T.host, rows: out, log };
     if (!anaPut(ANA_LAST_KEY, rep)) { rep.rows.forEach(r => { if (r.rows) r.rows = r.rows.filter(x => x.mk && !/Přesný|Correct/.test(x.mk)); }); anaPut(ANA_LAST_KEY, rep); }
-    const ok = out.filter(r => !r.err).length;
-    anaMsg((en ? `Done: ${ok}/${list.length} matches analysed and saved in history.` : `Hotovo: zanalyzováno a v historii ${ok} z ${list.length} zápasů.`) + (log.length ? ' ' + log.join(' | ') : ''));
+    const scanned = new Set(list.map(m => m.id)), ok = out.filter(r => !r.err && scanned.has(String(r.id))).length;
+    anaMsg((en ? `Done: ${ok}/${list.length} matches scanned and saved in history.` : `Hotovo: naskenováno a uloženo v historii ${ok} z ${list.length} zápasů.`) + (log.length ? ' ' + log.join(' | ') : ''));
   } catch (e) {
     console.error('anaRun', e);
     anaMsg((en ? 'Error: ' : 'Chyba: ') + e.message);
   } finally {
     _anaBusy = false;
-    if (btn) btn.disabled = false;
     anaRender();
     try { scanQuota(); } catch (e) {}
   }
@@ -6689,91 +6835,117 @@ function anaCsCell(m, en) {
   const n = m.cs ? Object.keys(m.cs).length : 0;
   return n ? `<span style="color:var(--green)">✓ ${n} ${en ? 'odds' : (n < 5 ? 'kurzy' : 'kurzů')}</span>` : `<span style="color:var(--yellow)">${en ? 'not offered' : 'Tipsport nevypsal'}</span>`;
 }
+const anaDivText = () => anaEn() ? 'You already have a bet on these matches' : 'Na tyto zápasy máš už vsazeno';
+// id -> bet info of the last Tipsport load (star = "my selection", n = own tickets on the match)
+function anaBetMap() { const T = anaGet(ANA_TIP_KEY, null), o = {}; if (T) T.m.forEach(m => { if (m.bet) o[m.id] = m.bet; }); return o; }
+// [without a bet, with a bet]; scanned first by the best EV against the market, then by start
+function anaSplit(list, bet) {
+  const ev = (r) => r.bestEv ? r.bestEv.ev : -9;
+  const s = list.slice().sort((x, y) => ev(y) - ev(x) || String(x.t).localeCompare(String(y.t)));
+  return [s.filter(r => !bet[r.id]), s.filter(r => bet[r.id])];
+}
+let _anaOpen = new Set();
+function anaOpenRow(id) {
+  const el = document.getElementById('ana-det-' + id), ar = document.getElementById('ana-arr-' + id); if (!el) return;
+  const on = el.style.display === 'none';
+  el.style.display = on ? '' : 'none'; if (ar) ar.textContent = on ? '▾' : '▸';
+  if (on) _anaOpen.add(id); else _anaOpen.delete(id);
+}
 function anaRender() {
   const box = document.getElementById('ana-box'); if (!box) return;
   const en = anaEn(), E = _riEsc;
-  const T = anaGet(ANA_TIP_KEY, null), H = anaGet(ANA_HLTV_KEY, {}), sel = new Set(anaSelected()), R = anaGet(ANA_LAST_KEY, null);
-  const th = (t, extra = '') => `<th style="text-align:left;padding:6px 8px;border-bottom:1px solid var(--brd2);font-weight:600;color:var(--text2);white-space:nowrap${extra}">${t}</th>`;
-  const td = (t, extra = '') => `<td style="padding:5px 8px;border-bottom:1px solid var(--brd);vertical-align:top${extra}">${t}</td>`;
+  const T = anaGet(ANA_TIP_KEY, null), H = anaGet(ANA_HLTV_KEY, {}), sel = new Set(anaSelected()), R = anaGet(ANA_LAST_KEY, null), bet = anaBetMap();
+  const prevMsg = document.getElementById('ana-msg')?.textContent || '', prevRedo = !!document.getElementById('ana-redo')?.checked, prevQ = document.getElementById('scan-quota')?.textContent || '';
+  const dt = (x) => { const d = new Date(x); return isFinite(d) ? d.toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-'; };
+  const th = (t) => `<th style="text-align:left;padding:7px 8px;border-bottom:1px solid var(--brd2);font-weight:600;color:var(--text2);white-space:nowrap">${t}</th>`;
+  const td = (t, extra = '') => `<td style="padding:7px 8px;border-bottom:1px solid var(--brd);vertical-align:top${extra ? ';' + extra : ''}">${t}</td>`;
   const tbl = (inner) => `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11px">${inner}</table></div>`;
-  let h = `<div class="v3-sec-hd"><div class="v3-sec-title">${en ? 'Match analysis from Tipsport' : 'Analýza zápasů z Tipsportu'}</div></div>`;
-  h += `<div class="v3-card-detail" style="margin:6px 0 12px;line-height:1.7">${en
-    ? '1) Drag the button to your bookmarks bar (once). 2) On tipsport.sk open Counter Strike and click the bookmark: all CS2 matches with all markets come here. 3) Optional: "Open HLTV" and click the same bookmark there (map stats, H2H, form). 4) Run the analysis: results, veto, model, OddsPapi fair price, EV and the 3 most probable bets; every match is saved in history. Data analysis, not betting advice.'
-    : '1) Tlačítko přetáhni do lišty záložek (jednou). 2) Na tipsport.sk otevři Counter Strike a klikni na záložku: všechny zápasy CS2 se všemi trhy přijdou sem. 3) Volitelně: „Otevřít HLTV“ a tam klikni na stejnou záložku (mapy, H2H, forma). 4) Spusť analýzu: výsledky, veto, model, férová cena z OddsPapi, EV a 3 nejpravděpodobnější sázky; každý zápas se uloží do historie. Analýza dat, ne doporučení k sázce.'}</div>`;
-  h += `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
-    <a href="${anaBookmarkletHref()}" onclick="event.preventDefault();anaMsg(anaEn()?'Drag this button to the bookmarks bar, then click it on tipsport.sk or hltv.org.':'Tlačítko přetáhni do lišty záložek, pak na něj klikni na tipsport.sk nebo hltv.org.')" draggable="true"
-      style="display:inline-block;padding:8px 14px;border:1px dashed var(--accent,#3d6fff);border-radius:8px;font-family:var(--mono);font-size:12px;color:var(--text);text-decoration:none;cursor:grab">⚡ Veto Predictor</a>
-    <span style="font-family:var(--mono);font-size:10px;color:var(--text3)">${en ? '← drag to the bookmarks bar (Ctrl+Shift+B shows it)' : '← přetáhni do lišty záložek (Ctrl+Shift+B ji zobrazí)'}</span></div>`;
+  const small = (t, c = 'var(--text3)') => `<span style="color:${c};font-size:10px">${t}</span>`;
+  const btn = 'font-family:var(--mono);font-size:11px;padding:8px 14px;border-radius:8px;cursor:pointer';
+  const upc = T ? T.m.filter(anaUpcoming) : [];
+  const ageH = T ? (Date.now() - Date.parse(T.at)) / 3600e3 : 0;
+  const nH = upc.filter(m => H[m.id]).length;
+  const q3 = T ? anaScanList().length : 0;
+
+  // ── three steps ──
+  const card = (n, title, state, ok, body) => `<div style="flex:1 1 250px;border:1px solid ${ok ? 'var(--brd2)' : 'var(--accent,#3d6fff)'};border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px">
+    <div style="font-family:var(--mono);font-size:12px;color:var(--text)"><b>${n}. ${title}</b></div>
+    <div style="font-family:var(--mono);font-size:11px;color:${ok ? 'var(--green)' : 'var(--text2)'};line-height:1.6">${state}</div>${body}</div>`;
+  const bm = `<a href="${anaBookmarkletHref()}" onclick="event.preventDefault();anaMsg(anaEn()?'Drag this button to the bookmarks bar, then click it on tipsport.sk or hltv.org.':'Tlačítko přetáhni do lišty záložek, pak na něj klikni na tipsport.sk nebo hltv.org.')" draggable="true"
+    title="${en ? 'Drag to the bookmarks bar once (Ctrl+Shift+B shows it)' : 'Jednou přetáhni do lišty záložek (Ctrl+Shift+B ji zobrazí)'}" style="display:inline-block;padding:4px 10px;border:1px dashed var(--accent,#3d6fff);border-radius:6px;font-family:var(--mono);font-size:10px;color:var(--text);text-decoration:none;cursor:grab">⚡ Veto Predictor</a>`;
+  let h = `<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px">`;
+  const tipOk = upc.length && ageH < 3;
+  h += card(1, 'Tipsport', !T ? (en ? 'Open tipsport.sk and click the bookmark.' : 'Otevři tipsport.sk a klikni na záložku.')
+    : !upc.length ? (en ? `Loaded ${dt(T.at)}, all matches have started. Click the bookmark on Tipsport again.` : `Načteno ${dt(T.at)}, všechny zápasy už začaly. Klikni na Tipsportu na záložku znovu.`)
+    : (ageH < 3 ? '✓ ' : '⚠ ') + (en ? `${upc.length} matches, loaded ${dt(T.at)}` : `zápasů: ${upc.length}, načteno ${dt(T.at)}`) + (ageH < 3 ? '' : (en ? '. The odds are old, load again.' : '. Kurzy jsou staré, načti je znovu.')),
+    tipOk, `<div>${bm} ${small(en ? 'bookmark for both sites' : 'záložka pro oba weby')}</div>`);
+  const hOk = upc.length && nH === upc.length;
+  h += card(2, 'HLTV', !upc.length ? (en ? 'After Tipsport: open the HLTV match list and click the same bookmark.' : 'Po Tipsportu: otevři seznam zápasů na HLTV a klikni na stejnou záložku.')
+    : (nH ? '✓ ' : '') + (en ? `data for ${nH} of ${upc.length} matches` : `data pro ${nH} z ${upc.length} zápasů`) + (nH < upc.length ? (en ? '. Open the match list and click the bookmark; bo3.gg is used where HLTV is missing.' : '. Otevři seznam zápasů a klikni na záložku; kde HLTV chybí, použije se bo3.gg.') : ''),
+    hOk || !upc.length, `<div><button class="v3-export-btn" style="${btn};padding:5px 10px;font-size:10px" onclick="anaOpenHltv()">${en ? 'Open HLTV matches' : 'Otevřít zápasy na HLTV'}</button></div>`);
+  h += card(3, en ? 'Scan' : 'Sken', en ? 'Results, veto, model and the fair price from OddsPapi (1 call per match).' : 'Výsledky, veto, model a férová cena z OddsPapi (1 volání na zápas).', !q3,
+    `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button id="ana-run" onclick="anaRun()" style="${btn};font-size:13px;font-weight:700;border:none;background:var(--accent,#3d6fff);color:#fff"></button><span id="scan-quota" style="font-family:var(--mono);font-size:10px;color:var(--text3)">${E(prevQ)}</span></div>
+    <label style="font-family:var(--mono);font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center"><input type="checkbox" id="ana-auto" ${anaAuto() ? 'checked' : ''} onchange="anaPut(ANA_AUTO_KEY,this.checked)"> ${en ? 'start by itself when the HLTV data arrives' : 'spustit samo, jakmile přijdou data z HLTV'}</label>
+    <label style="font-family:var(--mono);font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center"><input type="checkbox" id="ana-redo" ${prevRedo ? 'checked' : ''}> ${en ? 'analyse again also what is already in history' : 'znovu analyzovat i to, co už je v historii'}</label>`);
+  h += `</div><div id="ana-msg" style="font-family:var(--mono);font-size:11px;color:var(--text);min-height:16px;margin:4px 0 12px">${E(prevMsg)}</div>`;
+
+  // ── one table: loaded matches with the scan result, bet ones under a divider ──
+  const RR = {}; if (R && R.rows) R.rows.forEach(r => { RR[r.id] = r; });
   if (T && T.m.length) {
-    const got = new Date(T.at);
-    h += `<div style="font-family:var(--mono);font-size:11px;color:var(--text2);margin-bottom:6px">${en ? 'Tipsport' : 'Tipsport'}: ${T.m.length} ${en ? 'matches, loaded' : 'zápasů, načteno'} ${isFinite(got) ? got.toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''} (${E(T.host)})
-      · <a href="#" onclick="event.preventDefault();anaToggleAll(true)">${en ? 'select all' : 'vybrat vše'}</a> · <a href="#" onclick="event.preventDefault();anaToggleAll(false)">${en ? 'none' : 'nic'}</a></div>`;
-    let rows = '';
-    for (const m of T.m) {
-      const tm = new Date(m.t), past = isFinite(tm) && tm < Date.now();
-      const inHist = !!anaFindEntry(m, H[m.id]);
-      rows += `<tr style="${past ? 'opacity:.55' : ''}">${td(`<input type="checkbox" ${sel.has(m.id) ? 'checked' : ''} onchange="anaToggle('${E(m.id)}',this.checked)">`)}
-        ${td(E(m.a + ' - ' + m.b))}${td(isFinite(tm) ? tm.toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-')}
-        ${td(E(m.c))}${td('BO' + m.bo)}${td(m.w[0].toFixed(2) + ' / ' + m.w[1].toFixed(2))}${td(anaMarketList(m, en))}${td(anaCsCell(m, en))}
-        ${td(H[m.id] ? '<span style="color:var(--green)">✓ HLTV</span>' : '<span style="color:var(--text3)">bo3.gg</span>')}${td(inHist ? '✓' : '')}</tr>`;
+    const COLS = 8;
+    const items = T.m.map(m => ({ ...m, r: RR[m.id] || null, bestEv: RR[m.id] && !RR[m.id].err ? RR[m.id].bestEv : null }));
+    const [free, betted] = anaSplit(items, bet);
+    const pastLast = (L) => L.filter(anaUpcoming).concat(L.filter(m => !anaUpcoming(m)));
+    const evTxt = (b) => b ? `<span style="color:${anaEvCol(b.ev)};font-weight:${b.ev > 0 ? 700 : 400}">${anaEvTxt(b.ev)}</span><br>${small(`${E(anaTr(b.mk))}: ${E(anaTr(b.sel))} (${b.odd.toFixed(2)})`, 'var(--text2)')}` : '-';
+    const detail = (r) => {
+      const v = r.veto || {};
+      const head = `<tr>${th(en ? 'Market' : 'Trh')}${th(en ? 'Bet' : 'Sázka')}${th('Tipsport')}${th('1/' + (en ? 'odds' : 'kurz'))}${th(en ? 'Fair (market)' : 'Férově (trh)')}${th('Model')}${th(en ? 'EV market' : 'EV trh')}${th('EV model')}${th(en ? 'Fair price' : 'Férová cena')}</tr>`;
+      const mr = (r.rows || []).map(x => `<tr>${td(E(anaTr(x.mk)))}${td(E(anaTr(x.sel)))}${td(x.odd.toFixed(2))}${td(anaPct(1 / x.odd))}${td(anaPct(x.fair))}${td(anaPct(x.model))}${td(`<span style="color:${anaEvCol(x.ev)}">${anaEvTxt(x.ev)}</span>`)}${td(`<span style="color:${anaEvCol(x.evm)}">${anaEvTxt(x.evm)}</span>`)}${td(small(E(anaTr(x.how))))}</tr>`).join('');
+      const vt = r.fmt === 'BO1' ? E(v.m1 || '-') : `1. ${E(v.m1 || '-')} (${E(v.by1 || '')}), 2. ${E(v.m2 || '-')} (${E(v.by2 || '')}), decider ${E(v.dec || '-')}`;
+      return `<div style="font-family:var(--mono);font-size:11px;color:var(--text2);margin:2px 0 8px;line-height:1.7">Veto: ${vt}<br>${en ? 'Tipsport margin' : 'Marže Tipsportu'}: ${anaPct(r.margin)} · ${en ? 'history id' : 'ID v historii'} ${E(r.entryId)}${(r.warn || []).map(w => `<br><span style="color:var(--yellow)">⚠ ${E(anaTr(w))}</span>`).join('')}</div>${tbl(head + mr)}`;
+    };
+    const row = (m) => {
+      const past = !anaUpcoming(m), r = m.r, ok = r && !r.err, b = bet[m.id], open = _anaOpen.has(m.id);
+      const old = ok && r.tipAt && r.tipAt !== T.at;
+      const diff = ok && r.pModel != null && r.pMarket != null ? r.pModel - r.pMarket : null, v = (ok && r.veto) || {};
+      const mark = b ? `<span title="${en ? 'star or ticket on Tipsport' : 'hvězdička nebo tiket na Tipsportu'}" style="color:#f5a623">★${b.n ? ' ' + b.n + (en ? (b.n === 1 ? ' ticket' : ' tickets') : (b.n === 1 ? ' tiket' : b.n < 5 ? ' tikety' : ' tiketů')) : ''}</span> ` : '';
+      const srcTxt = (H[m.id] || (ok && r.source === 'hltv')) ? '<span style="color:var(--green)">HLTV</span>' : 'bo3.gg';
+      let x = `<tr style="${past ? 'opacity:.5' : ''}">${td(past ? '' : `<input type="checkbox" ${sel.has(m.id) ? 'checked' : ''} onchange="anaToggle('${E(m.id)}',this.checked)">`)}
+        ${td(`<b>${E(m.a)}</b> - ${E(m.b)}<br>${mark}${small(`${dt(m.t)} · BO${m.bo} · ${E(m.c)}${past ? (en ? ' · started' : ' · už začal') : ''}`)}`)}
+        ${td(`${m.w[0].toFixed(2)} / ${m.w[1].toFixed(2)}`, 'white-space:nowrap')}
+        ${td(ok ? (r.pMarket != null ? `${anaPct(r.pMarket)}<br>${small(E(anaTr(r.mSrc)))}` : small(E(anaTr((r.warn || []).find(w => /OddsPapi/.test(w)) || (en ? 'no market price' : 'bez ceny trhu'))))) : r ? `<span style="color:var(--yellow)">${E(anaTr(r.err))}</span>` : small(en ? 'not scanned yet' : 'zatím bez skenu'))}
+        ${td(ok ? `${anaPct(r.pModel)}${diff != null ? `<br>${small((diff >= 0 ? '+' : '') + (diff * 100).toFixed(1) + (en ? ' pp vs market' : ' p. b. proti trhu'), Math.abs(diff) >= 0.08 ? 'var(--yellow)' : 'var(--text3)')}` : ''}` : '-')}
+        ${td(ok ? evTxt(r.bestEv) + (old ? '<br>' + small((en ? 'scan with the odds from ' : 'sken s kurzy z ') + dt(r.tipAt), 'var(--yellow)') : '') : '-')}
+        ${td(ok ? (r.fmt === 'BO1' ? E(v.m1 || '-') : `${E(v.m1 || '-')}, ${E(v.m2 || '-')}${v.dec ? '<br>' + small('decider ' + E(v.dec)) : ''}`) : '-')}
+        ${td(`${small(srcTxt)}<br><span title="${en ? 'loaded markets: ' : 'načtené trhy: '}${E(anaMarketList(m, en))}">${small((en ? 'score ' : 'skóre ') + anaCsCell(m, en))}</span>${ok ? `<br><a href="#" style="font-size:10px;color:var(--accent,#3d6fff);text-decoration:none" onclick="event.preventDefault();anaOpenRow('${E(m.id)}')"><span id="ana-arr-${E(m.id)}">${open ? '▾' : '▸'}</span> ${en ? 'all markets' : 'všechny trhy'}</a>` : ''}`, 'white-space:nowrap')}</tr>`;
+      if (ok) x += `<tr id="ana-det-${E(m.id)}" style="display:${open ? '' : 'none'}"><td colspan="${COLS}" style="padding:8px 12px 14px;border-bottom:1px solid var(--brd2);background:rgba(61,111,255,.05)">${detail(r)}</td></tr>`;
+      return x;
+    };
+    const grp = (b2) => ` <a href="#" onclick="event.preventDefault();anaToggleGroup(${b2},true)">${en ? 'tick all' : 'zaškrtnout vše'}</a> · <a href="#" onclick="event.preventDefault();anaToggleGroup(${b2},false)">${en ? 'none' : 'nic'}</a>`;
+    h += `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px"><div class="v3-sec-title">${en ? 'Matches' : 'Zápasy'}</div>
+      <div style="font-family:var(--mono);font-size:10px;color:var(--text3)">${free.length ? (en ? 'without a bet:' : 'bez sázky:') + grp(false) : ''}${R && R.rows && R.rows.length ? ` <button class="v3-export-btn" style="${btn};padding:5px 10px;font-size:10px;margin-left:10px" onclick="anaExcel()">${en ? '⬇ Excel' : '⬇ Stáhnout Excel'}</button>` : ''}</div></div>`;
+    h += tbl(`<tr>${th('')}${th(en ? 'Match' : 'Zápas')}${th(en ? 'Odds' : 'Kurzy')}${th(en ? 'Fair: team A' : 'Férově: tým A')}${th(en ? 'Model: team A' : 'Model: tým A')}${th(en ? 'Best EV vs market' : 'Nejlepší EV proti trhu')}${th('Veto')}${th(en ? 'Data' : 'Data')}</tr>`
+      + (free.length ? pastLast(free).map(row).join('') : `<tr><td colspan="${COLS}" style="padding:10px 8px;color:var(--text3)">${en ? 'You have a bet on every loaded match.' : 'Na všechny načtené zápasy už máš vsazeno.'}</td></tr>`)
+      + (betted.length ? `<tr><td colspan="${COLS}" style="padding:16px 8px 8px;border-bottom:2px solid #f5a623;font-size:12px;color:#f5a623"><b>★ ${anaDivText()}</b> <span style="font-size:10px;color:var(--text3)">(${betted.length}) · ${en ? 'not scanned unless ticked:' : 'do skenu jdou, jen když je zaškrtneš:'}${grp(true)}</span></td></tr>${pastLast(betted).map(row).join('')}` : ''));
+
+    // ── 3 most probable bets ──
+    const t3rows = (L) => L.filter(m => m.r && !m.r.err && m.r.top3 && anaUpcoming(m)).map(m => m.r.top3.map((x, i) => `<tr>${td(i === 0 ? `<b>${E(m.a)} - ${E(m.b)}</b>` : '')}${td(E(anaTr(x.mk)))}${td(E(anaTr(x.sel)))}${td(x.odd.toFixed(2))}${td(anaPct(x.fair))}${td(anaPct(x.model))}${td(`<span style="color:${anaEvCol(x.ev)}">${anaEvTxt(x.ev)}</span>`)}</tr>`).join('')).join('');
+    const f3 = t3rows(free), b3 = t3rows(betted);
+    if (f3 || b3) {
+      h += `<details open style="margin-top:20px"><summary class="v3-sec-title" style="cursor:pointer">${en ? '3 most probable bets per match' : '3 nejpravděpodobnější sázky u každého zápasu'}</summary>`
+        + tbl(`<tr>${th(en ? 'Match' : 'Zápas')}${th(en ? 'Market' : 'Trh')}${th(en ? 'Bet' : 'Sázka')}${th('Tipsport')}${th(en ? 'Fair (market)' : 'Férově (trh)')}${th('Model')}${th(en ? 'EV market' : 'EV trh')}</tr>${f3}${b3 ? `<tr><td colspan="7" style="padding:14px 8px 6px;border-bottom:2px solid #f5a623;color:#f5a623"><b>★ ${anaDivText()}</b></td></tr>${b3}` : ''}`)
+        + `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin:6px 0 0">${en
+          ? 'Sorted by the vig-free market probability. A high probability is not value: EV shows whether the Tipsport price pays for it. Data analysis, not betting advice.'
+          : 'Seřazeno podle férové šance trhu. Vysoká šance neznamená hodnotu: EV ukazuje, jestli kurz Tipsportu za šanci stojí. Analýza dat, ne doporučení k sázce.'}</div></details>`;
     }
-    h += tbl(`<tr>${th('')}${th(en ? 'Match' : 'Zápas')}${th(en ? 'Start' : 'Začátek')}${th(en ? 'Tournament' : 'Turnaj')}${th('BO')}${th(en ? 'Winner odds' : 'Kurzy vítěz')}${th(en ? 'Other markets' : 'Další trhy')}${th(en ? 'Exact score' : 'Přesný výsledek')}${th(en ? 'Map data' : 'Data map')}${th(en ? 'In history' : 'V historii')}</tr>${rows}`);
-    h += `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0">
-      <button class="v3-export-btn" style="font-size:11px;padding:8px 14px" onclick="anaOpenHltv()">${en ? '🌐 Open HLTV' : '🌐 Otevřít HLTV'}</button>
-      <button class="v3-export-btn" id="ana-run" style="font-size:11px;padding:8px 14px" onclick="anaRun()">${en ? '▶ Run analysis' : '▶ Spustit analýzu'}</button>
-      <label style="font-family:var(--mono);font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center"><input type="checkbox" id="ana-redo"> ${en ? 're-analyse matches already in history' : 'znovu analyzovat i zápasy, které už jsou v historii'}</label>
-      ${R && R.rows && R.rows.length ? `<button class="v3-export-btn" style="font-size:11px;padding:8px 14px" onclick="anaExcel()">${en ? '⬇ Excel' : '⬇ Stáhnout Excel'}</button>` : ''}</div>`;
   }
-  h += `<div id="ana-msg" style="font-family:var(--mono);font-size:11px;color:var(--text2);margin-bottom:10px">${E(document.getElementById('ana-msg')?.textContent || '')}</div>`;
   const cst = anaScoreStats();
-  if (cst.n) h += `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-bottom:10px">${en
-    ? `Exact-score odds saved in history: ${cst.n} BO3, with a result: ${cst.done} of ${ANA_CS_GOAL} needed for the test.`
-    : `Kurzy na přesný výsledek uložené v historii: ${cst.n} BO3, z toho s výsledkem ${cst.done} (pro test je potřeba ${ANA_CS_GOAL}).`}</div>`;
-  if (R && R.rows && R.rows.length) {
-    const at = new Date(R.at);
-    h += `<div class="v3-sec-hd" style="margin-top:8px"><div class="v3-sec-title">${en ? 'Report' : 'Report'} · ${isFinite(at) ? at.toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</div></div>`;
-    let ov = '';
-    for (const r of R.rows) {
-      if (r.err) { ov += `<tr>${td(E(r.a + ' - ' + r.b))}<td colspan="8" style="padding:5px 8px;border-bottom:1px solid var(--brd);color:var(--yellow)">${E(anaTr(r.err))}</td></tr>`; continue; }
-      const diff = r.pModel != null && r.pMarket != null ? r.pModel - r.pMarket : null;
-      const v = r.veto || {};
-      const vetoTxt = r.fmt === 'BO1' ? E(v.m1 || '-') : `${E(v.m1 || '-')}, ${E(v.m2 || '-')}${v.dec ? ', ' + (en ? 'decider ' : 'decider ') + E(v.dec) : ''}`;
-      ov += `<tr>${td(`<b>${E(r.a)}</b> - ${E(r.b)}<br><span style="color:var(--text3)">${E(r.when)} · ${E(r.c)} · ${r.fmt} · ${r.source === 'hltv' ? 'HLTV' : 'bo3.gg'}</span>`)}
-        ${td(anaPct(r.pMarket) + (r.mSrc ? `<br><span style="color:var(--text3)">${E(anaTr(r.mSrc))}</span>` : ''))}${td(anaPct(r.pModel))}
-        ${td(diff == null ? '-' : `<span style="color:${Math.abs(diff) >= 0.08 ? 'var(--yellow)' : 'var(--text2)'}">${(diff >= 0 ? '+' : '') + (diff * 100).toFixed(1)} p. b.</span>`)}
-        ${td(anaPct(r.margin))}${td(vetoTxt)}
-        ${td(r.bestEv ? `<span style="color:${anaEvCol(r.bestEv.ev)}">${anaEvTxt(r.bestEv.ev)}</span> ${E(anaTr(r.bestEv.mk))}: ${E(anaTr(r.bestEv.sel))} (${r.bestEv.odd.toFixed(2)})` : '-')}
-        ${td(r.bestEvm ? `<span style="color:${anaEvCol(r.bestEvm.evm)}">${anaEvTxt(r.bestEvm.evm)}</span> ${E(anaTr(r.bestEvm.mk))}: ${E(anaTr(r.bestEvm.sel))} (${r.bestEvm.odd.toFixed(2)})` : '-')}</tr>`;
-    }
-    h += tbl(`<tr>${th(en ? 'Match' : 'Zápas')}${th(en ? 'Market: team A' : 'Trh: tým A')}${th(en ? 'Model: team A' : 'Model: tým A')}${th(en ? 'Model - market' : 'Model - trh')}${th(en ? 'Tipsport margin' : 'Marže Tipsport')}${th(en ? 'Veto (maps)' : 'Veto (mapy)')}${th(en ? 'Best EV vs market' : 'Nejlepší EV proti trhu')}${th(en ? 'Best EV vs model' : 'Nejlepší EV proti modelu')}</tr>${ov}`);
-    h += `<div class="v3-sec-hd" style="margin-top:14px"><div class="v3-sec-title">${en ? '3 most probable bets per match' : '3 nejpravděpodobnější sázky u každého zápasu'}</div></div>`;
-    let t3 = '';
-    for (const r of R.rows) {
-      if (r.err || !r.top3) continue;
-      r.top3.forEach((x, i) => {
-        t3 += `<tr>${td(i === 0 ? `<b>${E(r.a)} - ${E(r.b)}</b>` : '')}${td(E(anaTr(x.mk)))}${td(E(anaTr(x.sel)))}${td(x.odd.toFixed(2))}${td(anaPct(x.fair))}${td(anaPct(x.model))}
-          ${td(`<span style="color:${anaEvCol(x.ev)}">${anaEvTxt(x.ev)}</span>`)}${td(`<span style="color:${anaEvCol(x.evm)}">${anaEvTxt(x.evm)}</span>`)}</tr>`;
-      });
-    }
-    h += tbl(`<tr>${th(en ? 'Match' : 'Zápas')}${th(en ? 'Market' : 'Trh')}${th(en ? 'Bet' : 'Sázka')}${th('Tipsport')}${th(en ? 'Fair (market)' : 'Férově (trh)')}${th(en ? 'Model' : 'Model')}${th(en ? 'EV market' : 'EV trh')}${th(en ? 'EV model' : 'EV model')}</tr>${t3}`);
-    h += `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin:6px 0 12px">${en
-      ? 'Sorted by the vig-free market probability (OddsPapi: Pinnacle if listed, else the median of books with Kalshi/Polymarket). A high probability is not value: EV shows whether the Tipsport price pays for it.'
-      : 'Seřazeno podle férové šance trhu (OddsPapi: Pinnacle, pokud je, jinak medián sázkovek s Kalshi a Polymarketem). Vysoká šance neznamená hodnotu: EV ukazuje, jestli kurz Tipsportu za šanci stojí.'}</div>`;
-    for (const r of R.rows) {
-      if (r.err || !r.rows) continue;
-      let mr = '';
-      r.rows.forEach(x => {
-        mr += `<tr>${td(E(anaTr(x.mk)))}${td(E(anaTr(x.sel)))}${td(x.odd.toFixed(2))}${td(anaPct(1 / x.odd))}${td(anaPct(x.fair))}${td(anaPct(x.model))}
-          ${td(`<span style="color:${anaEvCol(x.ev)}">${anaEvTxt(x.ev)}</span>`)}${td(`<span style="color:${anaEvCol(x.evm)}">${anaEvTxt(x.evm)}</span>`)}${td(`<span style="color:var(--text3)">${E(anaTr(x.how))}</span>`)}</tr>`;
-      });
-      const v = r.veto || {};
-      h += `<details style="margin:8px 0;border:1px solid var(--brd2);border-radius:8px;padding:8px 10px"><summary style="cursor:pointer;font-family:var(--mono);font-size:12px"><b>${E(r.a)} - ${E(r.b)}</b> <span style="color:var(--text3)">${E(r.when)} · ${r.fmt}</span></summary>
-        <div style="font-family:var(--mono);font-size:11px;color:var(--text2);margin:8px 0;line-height:1.7">${en ? 'Veto' : 'Veto'}: ${r.fmt === 'BO1' ? E(v.m1 || '-') : `1. ${E(v.m1 || '-')} (${E(v.by1 || '')}), 2. ${E(v.m2 || '-')} (${E(v.by2 || '')}), ${en ? 'decider' : 'decider'} ${E(v.dec || '-')}`}
-        · ${en ? 'history id' : 'ID v historii'} ${E(r.entryId)}${(r.warn || []).map(w => `<br><span style="color:var(--yellow)">⚠ ${E(anaTr(w))}</span>`).join('')}</div>
-        ${tbl(`<tr>${th(en ? 'Market' : 'Trh')}${th(en ? 'Bet' : 'Sázka')}${th('Tipsport')}${th('1/' + (en ? 'odds' : 'kurz'))}${th(en ? 'Fair (market)' : 'Férově (trh)')}${th('Model')}${th(en ? 'EV market' : 'EV trh')}${th(en ? 'EV model' : 'EV model')}${th(en ? 'Fair price' : 'Férová cena')}</tr>${mr}`)}</details>`;
-    }
-  }
+  h += `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-top:18px;line-height:1.8">${en ? 'Data for backtests' : 'Data pro backtesty'}: ${cst.n ? (en
+    ? `exact-score odds in history: ${cst.n} BO3, with a result ${cst.done} of ${ANA_CS_GOAL} needed for the test.`
+    : `kurzy na přesný výsledek v historii: ${cst.n} BO3, z toho s výsledkem ${cst.done} (pro test je potřeba ${ANA_CS_GOAL}).`) : ''}
+    <span id="ana-raw-info">${E(anaRawText())}</span> <a href="#" onclick="event.preventDefault();anaRawExport()">${en ? 'download all odds (JSON)' : 'stáhnout všechny kurzy (JSON)'}</a></div>`;
   box.innerHTML = h;
+  anaScanBtn();
 }
 
 // ── Excel ──
@@ -6786,6 +6958,8 @@ async function anaExcel() {
   const en = anaEn();
   const R = anaGet(ANA_LAST_KEY, null);
   if (!R || !R.rows || !R.rows.length) return;
+  const xBet = anaBetMap(); R.rows = anaSplit(R.rows, xBet).flat();
+  const xDiv = (r, i, L) => (xBet[r.id] && (i === 0 || !xBet[L[i - 1].id])) ? [[], [anaDivText()]] : [];
   let X;
   try { X = await anaLoadXlsx(); } catch (e) { anaMsg(en ? 'Excel library could not be loaded.' : 'Knihovnu pro Excel se nepodařilo načíst.'); return; }
   const wb = X.utils.book_new();
@@ -6806,7 +6980,8 @@ async function anaExcel() {
   const ov = [[en ? 'CS2 matches: Tipsport vs market vs veto predictor' : 'CS2 zápasy: Tipsport vs trh vs veto predictor'], [note], [(en ? 'Analysis: ' : 'Analýza: ') + (isFinite(at) ? at.toLocaleString('cs-CZ') : '')], [],
     en ? ['Match', 'Start', 'Tournament', 'Format', 'Map data', 'Tipsport margin', 'Market: team A', 'Market source', 'Model: team A', 'Model - market', 'Veto map 1', 'Veto map 2', 'Decider', 'Best EV vs market', 'Bet', 'Odds', 'Best EV vs model', 'Bet', 'Odds', 'History id', 'Warnings']
       : ['Zápas', 'Začátek', 'Turnaj', 'Formát', 'Data map', 'Marže Tipsport', 'Trh: tým A', 'Zdroj trhu', 'Model: tým A', 'Model - trh', 'Veto 1. mapa', 'Veto 2. mapa', 'Decider', 'Nejlepší EV proti trhu', 'Sázka', 'Kurz', 'Nejlepší EV proti modelu', 'Sázka', 'Kurz', 'ID v historii', 'Varování']];
-  for (const r of R.rows) {
+  for (const [ri0, r] of R.rows.entries()) {
+    xDiv(r, ri0, R.rows).forEach(x => ov.push(x));
     if (r.err) { ov.push([r.a + ' - ' + r.b, r.t, r.c, '', '', null, null, '', null, null, '', '', '', null, anaTr(r.err)]); continue; }
     const v = r.veto || {};
     ov.push([r.a + ' - ' + r.b, r.when, r.c, r.fmt, r.source === 'hltv' ? 'HLTV' : 'bo3.gg', n(r.margin), n(r.pMarket), anaTr(r.mSrc) || '', n(r.pModel), r.pModel != null && r.pMarket != null ? r.pModel - r.pMarket : null,
@@ -6816,11 +6991,11 @@ async function anaExcel() {
   X.utils.book_append_sheet(wb, sheet(ov, [34, 14, 22, 7, 9, 10, 10, 22, 10, 10, 11, 11, 10, 12, 34, 7, 12, 34, 7, 15, 80], [5, 6, 8], [9, 13, 16], [15, 18], 5), en ? 'Overview' : 'Přehled');
   const t3 = [[en ? '3 most probable bets per match (by market fair probability)' : '3 nejpravděpodobnější sázky u každého zápasu (podle férové šance trhu)'], [note], [],
     en ? ['Match', 'Market', 'Bet', 'Tipsport odds', 'Fair (market)', 'Model', 'EV market', 'EV model'] : ['Zápas', 'Trh', 'Sázka', 'Kurz Tipsport', 'Férově (trh)', 'Model', 'EV trh', 'EV model']];
-  for (const r of R.rows) { if (r.err || !r.top3) continue; r.top3.forEach(x => t3.push([r.a + ' - ' + r.b, anaTr(x.mk), anaTr(x.sel), x.odd, n(x.fair), n(x.model), n(x.ev), n(x.evm)])); t3.push([]); }
+  for (const [ri0, r] of R.rows.entries()) { xDiv(r, ri0, R.rows).forEach(x => t3.push(x)); if (r.err || !r.top3) continue; r.top3.forEach(x => t3.push([r.a + ' - ' + r.b, anaTr(x.mk), anaTr(x.sel), x.odd, n(x.fair), n(x.model), n(x.ev), n(x.evm)])); t3.push([]); }
   X.utils.book_append_sheet(wb, sheet(t3, [34, 30, 30, 12, 12, 10, 10, 10], [4, 5], [6, 7], [3], 4), en ? '3 most probable' : '3 nejpravděpodobnější');
   const mk = [[en ? 'All Tipsport markets' : 'Všechny trhy Tipsportu'], [note], [],
     en ? ['Match', 'Market', 'Bet', 'Tipsport odds', '1/odds', 'Fair (market)', 'Model', 'EV market', 'EV model', 'Fair price'] : ['Zápas', 'Trh', 'Sázka', 'Kurz Tipsport', '1/kurz', 'Férově (trh)', 'Model', 'EV trh', 'EV model', 'Férová cena']];
-  for (const r of R.rows) { if (r.err || !r.rows) continue; r.rows.forEach(x => mk.push([r.a + ' - ' + r.b, anaTr(x.mk), anaTr(x.sel), x.odd, 1 / x.odd, n(x.fair), n(x.model), n(x.ev), n(x.evm), anaTr(x.how)])); mk.push([]); }
+  for (const [ri0, r] of R.rows.entries()) { xDiv(r, ri0, R.rows).forEach(x => mk.push(x)); if (r.err || !r.rows) continue; r.rows.forEach(x => mk.push([r.a + ' - ' + r.b, anaTr(x.mk), anaTr(x.sel), x.odd, 1 / x.odd, n(x.fair), n(x.model), n(x.ev), n(x.evm), anaTr(x.how)])); mk.push([]); }
   X.utils.book_append_sheet(wb, sheet(mk, [34, 30, 30, 12, 9, 12, 10, 10, 10, 36], [4, 5, 6], [7, 8], [3], 4), en ? 'Markets' : 'Trhy');
   // one sheet per match: the full analysis (inputs, probabilities, veto with reasons, map stats, markets, warnings)
   const H = loadHistoryArr(), used = new Set(wb.SheetNames.map(x => x.toLowerCase()));
@@ -6905,17 +7080,16 @@ function scanInit() {
   const en = _lang === 'en';
   const set = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
   try { anaRender(); } catch (e) { console.error('anaRender', e); }
-  set('scan-title', en ? 'Quick scan of a pasted Tipsport list (winner odds only)' : 'Rychlý sken vloženého výpisu z Tipsportu (jen kurzy na vítěze)');
+  set('scan-title', en ? 'Paste the list by hand, without the bookmark (winner odds only)' : 'Ruční vložení výpisu bez záložky (jen kurzy na vítěze)');
   set('scan-intro', en
     ? 'Paste the Tipsport e-sports list (or the Counter Strike part). Each CS2 match gets the vig-free market price from OddsPapi (Pinnacle if listed, otherwise the median of all books) and the EV of the Tipsport odds against it. One match = 1 API call; results are cached for 20 minutes.'
     : 'Vlož výpis e-sportů z Tipsportu (nebo jen část Counter Strike). Ke každému zápasu CS2 se načte férová cena trhu z OddsPapi (Pinnacle, pokud ho vypisuje, jinak medián všech sázkovek) a EV kurzu Tipsportu proti ní. Jeden zápas = 1 volání API; výsledky se 20 minut cachují.');
   set('scan-force-lbl', en ? 'refresh (ignore cache)' : 'obnovit (ignorovat cache)');
   const ta = document.getElementById('scan-raw');
   if (ta) ta.placeholder = en ? 'Paste from tipsport.sk/kurzy/e-sporty...' : 'Vlož z tipsport.sk/kurzy/e-sporty...';
-  if (ta && !ta.value) { try { const last = JSON.parse(localStorage.getItem(SCAN_LAST_KEY) || 'null'); if (last && last.raw) ta.value = last.raw; } catch (e) {} }
   scanParse();
   scanQuota();
-  try { const last = JSON.parse(localStorage.getItem(SCAN_LAST_KEY) || 'null'); if (last && last.rows && !document.getElementById('scan-table').innerHTML) { _scanRows = last.rows; scanRender(last.at); } } catch (e) {}
+  anaRawInfo();
 }
 async function scanQuota() {
   const el = document.getElementById('scan-quota'); if (!el) return;

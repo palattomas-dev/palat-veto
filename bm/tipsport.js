@@ -38,6 +38,9 @@
     walk(oj);
     if (!list.length) { say(cz ? 'v nabídce nejsou žádné zápasy Counter Strike.' : 'v ponuke nie sú žiadne zápasy Counter Strike.'); setTimeout(() => box.remove(), 6000); return; }
     const out = [], miss = [];
+    // number of the user's own tickets per match (the grey "1 tiket" label); the star is inMySelection
+    let TC = {};
+    try { const r = await fetch('/rest/betting/v1/match-ticket-count'); if (r.ok) TC = (await r.json()).matchTicketCount || {}; } catch (e) { TC = {}; }
     for (let i = 0; i < list.length; i++) {
       const L = list[i];
       say(`${i + 1}/${list.length}: ${L.nameFull || L.name}`);
@@ -53,7 +56,11 @@
       const b = (M.visitingParticipants && M.visitingParticipants[0] && M.visitingParticipants[0].name) || nm.slice(1).join(' - ') || '';
       const bo = num(M.bestOf || L.bestOf) || 3;
       const comp = (M.competition && (M.competition.name || M.competition)) || (L.competition && (L.competition.name || L.competition)) || '';
-      const m = { id: M.id || L.id, a, b, t: M.dateClosed || L.dateClosed, bo, c: typeof comp === 'string' ? comp : '' };
+      const m = { id: M.id || L.id, a, b, t: M.dateClosed || L.dateClosed, bo, c: typeof comp === 'string' ? comp : '',
+        bet: { s: !!(M.inMySelection || L.inMySelection), n: +(TC[M.id || L.id] || 0) || 0 } };
+      // every market exactly as listed (rounds, handicaps, pistols too), stored by the app for later backtests
+      m.raw = (M.eventTables || []).map(t => [String(t.name || '').trim(), (t.boxes || []).map(x => [String(x.name || '').trim(),
+        (x.cells || []).filter(c => c.active !== false && c.odd > 1).map(c => [String(c.name || '').trim(), c.odd, c.oppNumber == null ? null : String(c.oppNumber)])]).filter(x => x[1].length)]).filter(t => t[1].length);
       const pair = (t) => { const cs = (t.boxes || []).flatMap(x => x.cells || []).filter(c => c.active !== false && c.odd > 1);
         const c1 = cs.find(c => String(c.oppNumber) === '1'), c2 = cs.find(c => String(c.oppNumber) === '2');
         return (c1 && c2) ? [c1.odd, c2.odd] : (cs.length === 2 ? [cs[0].odd, cs[1].odd] : null); };
@@ -86,8 +93,18 @@
       await sleep(120);
     }
     const payload = { v: 1, src: 'tipsport', host: location.hostname, at: new Date().toISOString(), m: out, miss };
-    const url = APP + '/#tip=' + b64(JSON.stringify(payload));
     say((cz ? `hotovo: ${out.length} zápasů, posílám do aplikace...` : `hotovo: ${out.length} zápasov, posielam do aplikácie...`));
+    // hand over by postMessage (the app may still be loading, so repeat until it confirms); the URL is the fallback
+    let acked = false;
+    if (PV.w && !PV.w.closed) {
+      const onMsg = (ev) => { if (ev.origin === APP && ev.data && ev.data.type === 'palat-veto-ack') acked = true; };
+      window.addEventListener('message', onMsg);
+      for (let k = 0; k < 50 && !acked && !PV.w.closed; k++) { try { PV.w.postMessage({ type: 'palat-veto-tip', payload }, APP); } catch (e) { /* not loaded yet */ } await sleep(300); }
+      window.removeEventListener('message', onMsg);
+    }
+    if (acked) { say(cz ? `${out.length} zápasů je v aplikaci. Teď otevři HLTV a klikni na stejnou záložku.` : `${out.length} zápasov je v aplikácii. Teraz otvor HLTV a klikni na rovnakú záložku.`); setTimeout(() => box.remove(), 6000); return; }
+    out.forEach(m => { delete m.raw; });
+    const url = APP + '/#tip=' + b64(JSON.stringify(payload));
     if (PV.w && !PV.w.closed) { PV.w.location.href = url; setTimeout(() => box.remove(), 4000); }
     else location.href = url;
   } catch (e) {

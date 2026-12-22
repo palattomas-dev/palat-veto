@@ -27,10 +27,21 @@
   };
   const anySame = (names, y) => (names || []).some(n => same(n, y));
   try {
-    let want = null;
+    // The app window: the tab the bookmark has just opened, or the app that opened this HLTV page.
+    // Ask it for the matches loaded from Tipsport (it may still be loading, so repeat); the URL list is the fallback.
+    let want = null, peer = null, acked = false;
+    const peers = () => [PV.w, window.opener].filter(p => { try { return p && !p.closed; } catch (e) { return false; } });
+    const tell = (msg) => { (peer ? [peer] : peers()).forEach(p => { try { p.postMessage(msg, APP); } catch (e) { /* not loaded yet */ } }); };
+    window.addEventListener('message', (ev) => {
+      if (ev.origin !== APP || !ev.data) return;
+      if (ev.data.type === 'palat-veto-want-list' && Array.isArray(ev.data.want)) { want = ev.data.want; peer = ev.source; }
+      if (ev.data.type === 'palat-veto-ack') acked = true;
+    });
+    say('čekám na seznam zápasů z aplikace...');
+    for (let k = 0; k < 50 && !want && peers().length; k++) { tell({ type: 'palat-veto-want' }); await sleep(300); }
     const hm = location.hash.match(/palat=([A-Za-z0-9_-]+)/);
-    if (hm) { try { want = JSON.parse(unb64(hm[1])); sessionStorage.setItem('palatWant', hm[1]); } catch (e) { want = null; } }
-    if (!want) { try { const s = sessionStorage.getItem('palatWant'); if (s) want = JSON.parse(unb64(s)); } catch (e) { want = null; } }
+    if (!want && hm) { try { want = JSON.parse(unb64(hm[1])); } catch (e) { want = null; } }
+    if (want && !want.length) { say('v aplikaci nejsou žádné nadcházející zápasy z Tipsportu. Klikni nejdřív na záložku na tipsport.sk.'); tell({ type: 'palat-veto-progress', text: 'V aplikaci nejsou žádné nadcházející zápasy z Tipsportu, klikni nejdřív na záložku na tipsport.sk.' }); return; }
     say('čtu seznam zápasů na HLTV...');
     let doc = document;
     if (!document.querySelector('.match-wrapper[data-match-id]')) {
@@ -43,7 +54,7 @@
       return { id: w.getAttribute('data-match-id'), href: a ? a.getAttribute('href') : null, t: tu ? +tu.getAttribute('data-unix') : 0,
         n: [...w.querySelectorAll('.match-teamname')].map(x => x.textContent.trim()), live: w.getAttribute('live') === 'true' };
     }).filter(x => x.href && x.n.length === 2);
-    const jobs = [];
+    const jobs = [], notFound = [];
     if (want && want.length) {
       for (const w of want) {
         let best = null, bestScore = -1;
@@ -56,13 +67,13 @@
           else if (one && dt <= 3) score = 50 - dt;
           if (score > bestScore) { bestScore = score; best = { x, flip: s2 || (!s1 && (anySame(w.a, x.n[1]) || anySame(w.b, x.n[0]))) }; }
         }
-        if (best) jobs.push({ q: w.q, x: best.x, flip: best.flip });
+        if (best) jobs.push({ q: w.q, x: best.x, flip: best.flip }); else notFound.push(w.a[0] + ' - ' + w.b[0]);
       }
     } else {
       const now = Date.now();
       L.filter(x => !x.live && x.t > now && x.t < now + 30 * 3600e3).slice(0, 20).forEach(x => jobs.push({ q: null, x, flip: false }));
     }
-    if (!jobs.length) { say('na HLTV jsem nenašel žádný ze zápasů. Otevři HLTV tlačítkem v aplikaci (záložka Tipsport analýza).'); setTimeout(() => box.remove(), 9000); return; }
+    if (!jobs.length && !want) { say('na HLTV jsem nenašel žádný ze zápasů. Otevři HLTV tlačítkem v aplikaci (záložka Tipsport analýza).'); setTimeout(() => box.remove(), 9000); return; }
     const load = (url) => new Promise((res) => {
       const f = document.createElement('iframe');
       f.style.cssText = 'position:fixed;left:-3000px;top:0;width:1300px;height:2000px;visibility:hidden';
@@ -73,9 +84,11 @@
     });
     const leaves = (r) => [...r.querySelectorAll('*')].filter(e => !e.children.length).map(e => e.textContent.trim()).filter(Boolean);
     const out = [];
-    for (let i = 0; i < jobs.length; i++) {
-      const j = jobs[i];
-      say(`${i + 1}/${jobs.length}: ${j.x.n.join(' vs ')}`);
+    let started = 0;
+    const one = async (j) => {
+      started++;
+      const line = `${started}/${jobs.length}: ${j.x.n.join(' vs ')}`;
+      say(line); tell({ type: 'palat-veto-progress', text: 'HLTV ' + line });
       try {
         const f = await load(j.x.href);
         const d = f.contentDocument;
@@ -102,18 +115,16 @@
         }
         out.push({ q: j.q, hid: j.x.id, flip: !!j.flip, names: j.x.n, T, ms, h2h, A, odds, unix, fmt, rows: rows.length });
       } catch (e) { out.push({ q: j.q, hid: j.x.id, names: j.x.n, err: String(e && e.message || e) }); }
-    }
-    const payload = { v: 1, src: 'hltv', at: new Date().toISOString(), m: out };
+    };
+    // two matches at a time: half the waiting, still gentle on HLTV
+    const queue = jobs.slice();
+    const worker = async () => { while (queue.length) await one(queue.shift()); };
+    await Promise.all([worker(), worker()]);
+    const payload = { v: 1, src: 'hltv', at: new Date().toISOString(), m: out, notFound };
     say(`hotovo: ${out.filter(x => !x.err).length}/${jobs.length} zápasů, posílám do aplikace...`);
-    let acked = false;
-    const onMsg = (ev) => { if (ev.origin === APP && ev.data && ev.data.type === 'palat-veto-ack') acked = true; };
-    window.addEventListener('message', onMsg);
-    if (window.opener && !window.opener.closed) {
-      try { window.opener.postMessage({ type: 'palat-veto-hltv', payload }, APP); } catch (e) { /* fall back below */ }
-      for (let k = 0; k < 20 && !acked; k++) await sleep(100);
-    }
-    window.removeEventListener('message', onMsg);
-    if (acked) { say('data jsou v aplikaci, záložku HLTV můžeš zavřít.'); setTimeout(() => { try { window.close(); } catch (e) {} }, 1500); return; }
+    acked = false;
+    for (let k = 0; k < 20 && !acked && peers().length; k++) { tell({ type: 'palat-veto-hltv', payload }); await sleep(300); }
+    if (acked) { say('data jsou v aplikaci, záložku HLTV můžeš zavřít.'); if (window.opener) setTimeout(() => { try { window.close(); } catch (e) {} }, 1500); else setTimeout(() => box.remove(), 6000); return; }
     const url = APP + '/#hltv=' + b64(JSON.stringify(payload));
     if (PV.w && !PV.w.closed) { PV.w.location.href = url; say('data posílám do nové záložky aplikace.'); }
     else location.href = url;
