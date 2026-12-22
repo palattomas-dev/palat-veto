@@ -6394,7 +6394,9 @@ function anaAttach(entryId, m, flipE, sh, tipAt, host, source) {
   const h = loadHistoryArr();
   const e = h.find(x => x.id === entryId);
   if (!e) return null;
+  const prevTip = e.tipsport || null;
   e.tipsport = { id: m.id, host, at: tipAt, a: m.a, b: m.b, flip: !!flipE, w: m.w, source: source || null };
+  if (prevTip && prevTip.mk) e.tipsport.mk = prevTip.mk;   // replaced by anaStoreMarkets() only while the match has not started
   if (sh && sh.markets && Object.keys(sh.markets).length) {
     const fl = !!sh.flip !== !!flipE;
     const markets = {};
@@ -6408,6 +6410,43 @@ function anaAttach(entryId, m, flipE, sh, tipAt, host, source) {
   }
   try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); } catch (x) { console.error('anaAttach save', x); }
   return e;
+}
+
+// All Tipsport markets of an analysed match, saved with the history entry (22.12.2026), so the exact-score test can be
+// repeated on real bookmaker prices. Oriented to Tipsport team A. mk = { at, src, odds: {m1..m5, tot, tm, cs},
+// model: {score: p}, fair: {score: p} }. The last capture before the start of the match is kept; `late` marks an entry
+// analysed after the start (left out of the test).
+function anaStoreMarkets(entryId, m, rep, tipAt, src) {
+  const h = loadHistoryArr();
+  const e = h.find(x => x.id === entryId);
+  if (!e || !e.tipsport) return false;
+  const start = Date.parse(m.t || e.matchStart || ''), late = isFinite(start) && Date.now() > start;
+  if (e.tipsport.mk && (late || (e.actual && e.actual.map1))) return false;
+  const odds = {};
+  ['m1', 'm2', 'm3', 'm4', 'm5', 'tot', 'tm', 'cs'].forEach(k => { const v = m[k]; if (v && (Array.isArray(v) ? v.length : Object.keys(v).length)) odds[k] = v; });
+  if (!Object.keys(odds).length) return false;
+  const r4 = (x) => Math.round(x * 1e4) / 1e4;
+  const model = {}, fair = {};
+  ((rep && rep.rows) || []).forEach(x => { if (!/^\d:\d$/.test(x.sel)) return; if (x.model != null) model[x.sel] = r4(x.model); if (x.fair != null) fair[x.sel] = r4(x.fair); });
+  const mk = { at: tipAt || new Date().toISOString(), odds };
+  if (src) mk.src = src;
+  if (Object.keys(model).length) mk.model = model;
+  if (Object.keys(fair).length) mk.fair = fair;
+  if (late) mk.late = true;
+  e.tipsport.mk = mk;
+  try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); return true; } catch (x) { console.error('anaStoreMarkets save', x); return false; }
+}
+// Saved exact-score prices: BO3 entries with all four scores, and how many of them already have a result.
+const ANA_CS_GOAL = 150;
+function anaScoreStats() {
+  let n = 0, done = 0;
+  for (const e of loadHistoryArr()) {
+    const mk = e && e.tipsport && e.tipsport.mk, cs = mk && !mk.late && mk.odds && mk.odds.cs;
+    if (!cs || !['2:0', '2:1', '1:2', '0:2'].every(k => cs[k])) continue;
+    n++;
+    if (e.actual && e.actual.map1 && e.actual.score && e.actual.score.t1 != null) done++;
+  }
+  return { n, done };
 }
 
 // ── report maths (all probabilities oriented to Tipsport team A) ──
@@ -6580,7 +6619,7 @@ async function anaRun() {
       }
       const e = anaAttach(entry.id, m, flipE, sh, T.at, T.host, source);
       if (!e) { out.push({ id: m.id, a: m.a, b: m.b, t: m.t, c: m.c, err: 'history entry missing' }); continue; }
-      try { out.push(anaCompute(m, e, flipE, sh, source, hl)); } catch (x) { console.error('anaCompute', x); out.push({ id: m.id, a: m.a, b: m.b, t: m.t, c: m.c, err: x.message }); }
+      try { const rep1 = anaCompute(m, e, flipE, sh, source, hl); out.push(rep1); anaStoreMarkets(e.id, m, rep1, T.at); } catch (x) { console.error('anaCompute', x); out.push({ id: m.id, a: m.a, b: m.b, t: m.t, c: m.c, err: x.message }); }
     }
     const rep = { at: new Date().toISOString(), tipAt: T.at, host: T.host, rows: out, log };
     if (!anaPut(ANA_LAST_KEY, rep)) { rep.rows.forEach(r => { if (r.rows) r.rows = r.rows.filter(x => x.mk && !/Přesný|Correct/.test(x.mk)); }); anaPut(ANA_LAST_KEY, rep); }
@@ -6671,6 +6710,10 @@ function anaRender() {
       ${R && R.rows && R.rows.length ? `<button class="v3-export-btn" style="font-size:11px;padding:8px 14px" onclick="anaExcel()">${en ? '⬇ Excel' : '⬇ Stáhnout Excel'}</button>` : ''}</div>`;
   }
   h += `<div id="ana-msg" style="font-family:var(--mono);font-size:11px;color:var(--text2);margin-bottom:10px">${E(document.getElementById('ana-msg')?.textContent || '')}</div>`;
+  const cst = anaScoreStats();
+  if (cst.n) h += `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-bottom:10px">${en
+    ? `Exact-score odds saved in history: ${cst.n} BO3, with a result: ${cst.done} of ${ANA_CS_GOAL} needed for the test.`
+    : `Kurzy na přesný výsledek uložené v historii: ${cst.n} BO3, z toho s výsledkem ${cst.done} (pro test je potřeba ${ANA_CS_GOAL}).`}</div>`;
   if (R && R.rows && R.rows.length) {
     const at = new Date(R.at);
     h += `<div class="v3-sec-hd" style="margin-top:8px"><div class="v3-sec-title">${en ? 'Report' : 'Report'} · ${isFinite(at) ? at.toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}</div></div>`;
