@@ -7004,7 +7004,7 @@ function scanRender(at) {
 // p1 values are stored oriented to entry.team1. Reference = Pinnacle when listed, else the median of all
 // bookmakers' vig-free prices (Polymarket/Kalshi shown beside it). Not part of the model probability.
 // v4.5: a few names that bookmakers, OddsPapi and HLTV write differently
-const SHARP_ALIAS = { natusvincere: 'navi', natusvincerejunior: 'navijunior', ninjasinpyjamas: 'nip', whitebit: 'wbt', nicetry: 'nt', themongolz: 'mongolz' };
+const SHARP_ALIAS = { passionuaacademy: 'passionacademy', passionua: 'passion', natusvincere: 'navi', natusvincerejunior: 'navijunior', ninjasinpyjamas: 'nip', whitebit: 'wbt', nicetry: 'nt', themongolz: 'mongolz' };
 function sharpNorm(s) {
   const n = String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/\b(esports?|gaming|team|fc|club|e-?sports)\b/g, '').replace(/[^a-z0-9]/g, '');
