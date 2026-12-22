@@ -30,17 +30,35 @@
     // The app window: the tab the bookmark has just opened, or the app that opened this HLTV page.
     // Ask it for the matches loaded from Tipsport (it may still be loading, so repeat); the URL list is the fallback.
     let want = null, peer = null, acked = false;
-    const peers = () => [PV.w, window.opener].filter(p => { try { return p && !p.closed; } catch (e) { return false; } });
+    const peers = () => [peer, PV.w, window.opener].filter(p => { try { return p && !p.closed; } catch (e) { return false; } });
     const tell = (msg) => { (peer ? [peer] : peers()).forEach(p => { try { p.postMessage(msg, APP); } catch (e) { /* not loaded yet */ } }); };
     window.addEventListener('message', (ev) => {
       if (ev.origin !== APP || !ev.data) return;
       if (ev.data.type === 'palat-veto-want-list' && Array.isArray(ev.data.want)) { want = ev.data.want; peer = ev.source; }
+      if (ev.data.type === 'palat-veto-ready' && !peer) { peer = ev.source; tell({ type: 'palat-veto-want' }); }
       if (ev.data.type === 'palat-veto-ack') acked = true;
     });
+    const ask = async (n, on) => { for (let k = 0; k < n && !want && on(); k++) { tell({ type: 'palat-veto-want' }); await sleep(300); } };
+    const fromHash = () => { const hm = location.hash.match(/palat=([A-Za-z0-9_-]+)/); if (!want && hm) { try { want = JSON.parse(unb64(hm[1])); } catch (e) { want = null; } } };
     say('čekám na seznam zápasů z aplikace...');
-    for (let k = 0; k < 50 && !want && peers().length; k++) { tell({ type: 'palat-veto-want' }); await sleep(300); }
-    const hm = location.hash.match(/palat=([A-Za-z0-9_-]+)/);
-    if (!want && hm) { try { want = JSON.parse(unb64(hm[1])); } catch (e) { want = null; } }
+    if (PV.w) { await ask(50, () => peers().length); fromHash(); }
+    else {
+      if (window.opener) await ask(5, () => peers().length);       // HLTV opened from the app: it answers at once
+      fromHash();
+      if (!want) {
+        // Chrome blocks window.open on hltv.org, an ordinary link is allowed. The app then reports to this page itself.
+        const link = document.createElement('a');
+        link.href = APP + '/#wait'; link.target = '_blank'; link.rel = 'opener';
+        link.textContent = 'Otevřít Veto Predictor'; link.style.cssText = 'color:#7aa2ff;text-decoration:underline;display:block;margin-top:8px';
+        document.body.appendChild(link); link.click(); link.remove();
+        await ask(20, () => true);
+        if (!want && !peer) {
+          say('aplikace se sama neotevřela, klikni na odkaz (seznam zápasů z Tipsportu je v ní):'); box.appendChild(link);
+          await ask(100, () => !peer);
+        }
+        if (!want && peer) await ask(30, () => true);
+      }
+    }
     if (want && !want.length) { say('v aplikaci nejsou žádné nadcházející zápasy z Tipsportu. Klikni nejdřív na záložku na tipsport.sk.'); tell({ type: 'palat-veto-progress', text: 'V aplikaci nejsou žádné nadcházející zápasy z Tipsportu, klikni nejdřív na záložku na tipsport.sk.' }); return; }
     say('čtu seznam zápasů na HLTV...');
     let doc = document;

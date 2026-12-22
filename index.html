@@ -6216,7 +6216,10 @@ function anaReceiveHltv(p) {
     if (!q && T) {
       const c = T.m.find(m => ((sharpSame(m.a, x.T[0]) && sharpSame(m.b, x.T[1])) || (sharpSame(m.a, x.T[1]) && sharpSame(m.b, x.T[0])))
         && (!x.unix || !isFinite(Date.parse(m.t)) || Math.abs(Date.parse(m.t) - x.unix) < 6 * 3600e3));
-      if (c) { q = c.id; flip = sharpSame(c.a, x.T[1]) || sharpSame(c.b, x.T[0]); }
+      // HLTV uses a short name for one of the teams (Young27 = Y27): one team and the start time are enough
+      const c2 = c || (x.unix ? T.m.map(m => ({ m, dt: Math.abs(Date.parse(m.t) - x.unix) }))
+        .filter(o => o.dt <= 3600e3 && [[o.m.a, 0], [o.m.a, 1], [o.m.b, 0], [o.m.b, 1]].some(([n, i]) => sharpSame(n, x.T[i]))).sort((u, v) => u.dt - v.dt)[0]?.m : null);
+      if (c2) { q = c2.id; flip = sharpSame(c2.a, x.T[1]) || sharpSame(c2.b, x.T[0]); }
     }
     if (!q) continue;
     H[q] = { hid: String(x.hid || ''), flip, T: x.T.slice(0, 2).map(s => String(s).slice(0, 60)), ms: String(x.ms).slice(0, 20000), h2h: String(x.h2h || '').slice(0, 20000),
@@ -6325,6 +6328,7 @@ function anaHandleHash() {
   } else if (h === '#wait') {
     clear(); showTab('scanner');
     anaMsg(anaEn() ? 'Waiting for the data from the bookmark, leave the other tab open...' : 'Čekám na data ze záložky, druhou kartu nech otevřenou...');
+    if (window.opener) { try { window.opener.postMessage({ type: 'palat-veto-ready' }, ANA_HLTV_ORIGIN); } catch (e) {} }
   }
 }
 window.addEventListener('hashchange', anaHandleHash);
@@ -6921,7 +6925,7 @@ function anaRender() {
       if (ok) x += `<tr id="ana-det-${E(m.id)}" style="display:${open ? '' : 'none'}"><td colspan="${COLS}" style="padding:8px 12px 14px;border-bottom:1px solid var(--brd2);background:rgba(61,111,255,.05)">${detail(r)}</td></tr>`;
       return x;
     };
-    const grp = (b2) => ` <a href="#" onclick="event.preventDefault();anaToggleGroup(${b2},true)">${en ? 'tick all' : 'zaškrtnout vše'}</a> · <a href="#" onclick="event.preventDefault();anaToggleGroup(${b2},false)">${en ? 'none' : 'nic'}</a>`;
+    const grp = (b2) => ` <a href="#" style="color:var(--accent,#3d6fff)" onclick="event.preventDefault();anaToggleGroup(${b2},true)">${en ? 'tick all' : 'zaškrtnout vše'}</a> · <a href="#" style="color:var(--accent,#3d6fff)" onclick="event.preventDefault();anaToggleGroup(${b2},false)">${en ? 'none' : 'nic'}</a>`;
     h += `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:4px"><div class="v3-sec-title">${en ? 'Matches' : 'Zápasy'}</div>
       <div style="font-family:var(--mono);font-size:10px;color:var(--text3)">${free.length ? (en ? 'without a bet:' : 'bez sázky:') + grp(false) : ''}${R && R.rows && R.rows.length ? ` <button class="v3-export-btn" style="${btn};padding:5px 10px;font-size:10px;margin-left:10px" onclick="anaExcel()">${en ? '⬇ Excel' : '⬇ Stáhnout Excel'}</button>` : ''}</div></div>`;
     h += tbl(`<tr>${th('')}${th(en ? 'Match' : 'Zápas')}${th(en ? 'Odds' : 'Kurzy')}${th(en ? 'Fair: team A' : 'Férově: tým A')}${th(en ? 'Model: team A' : 'Model: tým A')}${th(en ? 'Best EV vs market' : 'Nejlepší EV proti trhu')}${th('Veto')}${th(en ? 'Data' : 'Data')}</tr>`
