@@ -6192,7 +6192,8 @@ function anaReceiveTip(p) {
     clean.push(m);
   }
   clean.sort((a, b) => String(a.t).localeCompare(String(b.t)));
-  anaPut(ANA_TIP_KEY, { at: String(p.at || new Date().toISOString()), host: String(p.host || 'tipsport'), m: clean });
+  const miss = (Array.isArray(p.miss) ? p.miss : []).slice(0, 30).map(x => String(x).slice(0, 80));
+  anaPut(ANA_TIP_KEY, { at: String(p.at || new Date().toISOString()), host: String(p.host || 'tipsport'), m: clean, miss });
   const H = anaGet(ANA_HLTV_KEY, {}), keep = {};
   clean.forEach(x => { if (H[x.id]) keep[x.id] = H[x.id]; });
   anaPut(ANA_HLTV_KEY, keep);
@@ -6200,6 +6201,7 @@ function anaReceiveTip(p) {
   anaRender();
   anaMsg(anaEn() ? `Loaded ${clean.length} CS2 matches from Tipsport. Next: open HLTV (optional) and run the analysis.`
     : `Z Tipsportu načteno zápasů CS2: ${clean.length}. Dál: otevři HLTV (volitelné) a spusť analýzu.`);
+  if (miss.length) anaMsg((anaEn() ? `Loaded ${clean.length} matches. Not loaded (no detail or no winner odds): ` : `Načteno zápasů: ${clean.length}. Nenačteno (bez detailu nebo bez kurzu na vítěze): `) + miss.join(', '));
 }
 function anaReceiveHltv(p) {
   const T = anaGet(ANA_TIP_KEY, null), H = anaGet(ANA_HLTV_KEY, {});
@@ -6674,6 +6676,19 @@ function anaTr(t) {
   for (const [rc, te, re2, tc] of ANA_TR) s = en ? s.replace(rc, te) : s.replace(re2, tc);
   return s;
 }
+// Which markets were read from the match detail, so a missing one is visible before the analysis.
+function anaMarketList(m, en) {
+  const L = [], maps = ['m1', 'm2', 'm3', 'm4', 'm5'].filter(k => m[k]).map(k => k[1]);
+  if (maps.length) L.push((en ? 'maps ' : 'mapy ') + maps.join(', '));
+  if (m.tot && m.tot.length) L.push(en ? 'total maps' : 'počet map');
+  if (m.tm && m.tm.length) L.push(en ? 'team maps' : 'mapy týmu');
+  return L.length ? L.join(' · ') : '-';
+}
+function anaCsCell(m, en) {
+  if (m.bo === 1) return '<span style="color:var(--text3)">BO1</span>';
+  const n = m.cs ? Object.keys(m.cs).length : 0;
+  return n ? `<span style="color:var(--green)">✓ ${n} ${en ? 'odds' : (n < 5 ? 'kurzy' : 'kurzů')}</span>` : `<span style="color:var(--yellow)">${en ? 'not offered' : 'Tipsport nevypsal'}</span>`;
+}
 function anaRender() {
   const box = document.getElementById('ana-box'); if (!box) return;
   const en = anaEn(), E = _riEsc;
@@ -6699,10 +6714,10 @@ function anaRender() {
       const inHist = !!anaFindEntry(m, H[m.id]);
       rows += `<tr style="${past ? 'opacity:.55' : ''}">${td(`<input type="checkbox" ${sel.has(m.id) ? 'checked' : ''} onchange="anaToggle('${E(m.id)}',this.checked)">`)}
         ${td(E(m.a + ' - ' + m.b))}${td(isFinite(tm) ? tm.toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-')}
-        ${td(E(m.c))}${td('BO' + m.bo)}${td(m.w[0].toFixed(2) + ' / ' + m.w[1].toFixed(2))}${td(Object.keys(m).filter(k => /^m\d$|^tot$|^tm$|^cs$/.test(k)).length + (en ? ' markets' : ' trhů'))}
+        ${td(E(m.c))}${td('BO' + m.bo)}${td(m.w[0].toFixed(2) + ' / ' + m.w[1].toFixed(2))}${td(anaMarketList(m, en))}${td(anaCsCell(m, en))}
         ${td(H[m.id] ? '<span style="color:var(--green)">✓ HLTV</span>' : '<span style="color:var(--text3)">bo3.gg</span>')}${td(inHist ? '✓' : '')}</tr>`;
     }
-    h += tbl(`<tr>${th('')}${th(en ? 'Match' : 'Zápas')}${th(en ? 'Start' : 'Začátek')}${th(en ? 'Tournament' : 'Turnaj')}${th('BO')}${th(en ? 'Winner odds' : 'Kurzy vítěz')}${th(en ? 'Other' : 'Další')}${th(en ? 'Map data' : 'Data map')}${th(en ? 'In history' : 'V historii')}</tr>${rows}`);
+    h += tbl(`<tr>${th('')}${th(en ? 'Match' : 'Zápas')}${th(en ? 'Start' : 'Začátek')}${th(en ? 'Tournament' : 'Turnaj')}${th('BO')}${th(en ? 'Winner odds' : 'Kurzy vítěz')}${th(en ? 'Other markets' : 'Další trhy')}${th(en ? 'Exact score' : 'Přesný výsledek')}${th(en ? 'Map data' : 'Data map')}${th(en ? 'In history' : 'V historii')}</tr>${rows}`);
     h += `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0">
       <button class="v3-export-btn" style="font-size:11px;padding:8px 14px" onclick="anaOpenHltv()">${en ? '🌐 Open HLTV' : '🌐 Otevřít HLTV'}</button>
       <button class="v3-export-btn" id="ana-run" style="font-size:11px;padding:8px 14px" onclick="anaRun()">${en ? '▶ Run analysis' : '▶ Spustit analýzu'}</button>

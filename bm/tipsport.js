@@ -37,13 +37,17 @@
       for (const k in o) walk(o[k]); };
     walk(oj);
     if (!list.length) { say(cz ? 'v nabídce nejsou žádné zápasy Counter Strike.' : 'v ponuke nie sú žiadne zápasy Counter Strike.'); setTimeout(() => box.remove(), 6000); return; }
-    const out = [];
+    const out = [], miss = [];
     for (let i = 0; i < list.length; i++) {
       const L = list[i];
       say(`${i + 1}/${list.length}: ${L.nameFull || L.name}`);
+      // the detail of every match is read (all markets are only there, not in the list); up to 3 tries, failures are reported
       let M = null;
-      try { const r = await fetch(`/rest/offer/v3/matches/${L.id}?fromResults=false`); if (r.ok) M = (await r.json()).match; } catch (e) { M = null; }
-      if (!M) continue;
+      for (let k = 0; k < 3 && !M; k++) {
+        if (k) await sleep(800 * k);
+        try { const r = await fetch(`/rest/offer/v3/matches/${L.id}?fromResults=false`); if (r.ok) M = (await r.json()).match; } catch (e) { M = null; }
+      }
+      if (!M) { miss.push(String(L.nameFull || L.name || L.id)); continue; }
       const nm = String(M.nameFull || L.nameFull || '').split(' - ');
       const a = (M.homeParticipants && M.homeParticipants[0] && M.homeParticipants[0].name) || nm[0] || '';
       const b = (M.visitingParticipants && M.visitingParticipants[0] && M.visitingParticipants[0].name) || nm.slice(1).join(' - ') || '';
@@ -78,10 +82,10 @@
           (t.boxes || []).flatMap(x => x.cells || []).filter(c => c.active !== false && c.odd > 1 && /^\d:\d$/.test(String(c.name).trim())).forEach(c => { m.cs[String(c.name).trim()] = c.odd; });
         }
       }
-      if (m.w) out.push(m);
+      if (m.w) out.push(m); else miss.push(`${a} - ${b}`);
       await sleep(120);
     }
-    const payload = { v: 1, src: 'tipsport', host: location.hostname, at: new Date().toISOString(), m: out };
+    const payload = { v: 1, src: 'tipsport', host: location.hostname, at: new Date().toISOString(), m: out, miss };
     const url = APP + '/#tip=' + b64(JSON.stringify(payload));
     say((cz ? `hotovo: ${out.length} zápasů, posílám do aplikace...` : `hotovo: ${out.length} zápasov, posielam do aplikácie...`));
     if (PV.w && !PV.w.closed) { PV.w.location.href = url; setTimeout(() => box.remove(), 4000); }
