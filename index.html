@@ -6444,7 +6444,7 @@ async function anaSharp(m, F) {
   let d = scanCacheGet(f.id);
   if (!d) {
     for (let k = 0; k < 4; k++) {
-      try { d = await fetch(`/odds/fixture/${f.id}`).then(r => r.json()); } catch (e) { d = { error: e.message }; }
+      try { d = await oddsGet(`/odds/fixture/${f.id}`); } catch (e) { d = { error: e.message }; }
       if (!d.error || !/429/.test(String(d.error))) break;
       await anaSleep(2500);
     }
@@ -6742,7 +6742,7 @@ async function anaRun() {
     try {
       const ts = list.map(m => Date.parse(m.t)).filter(isFinite).sort((a, b) => a - b);
       const iso = (t) => new Date(t).toISOString().slice(0, 10);
-      const fx = await fetch(`/odds/fixtures?from=${iso((ts[0] || Date.now()) - 864e5)}&to=${iso((ts[ts.length - 1] || Date.now()) + 864e5)}`).then(r => r.json());
+      const fx = await oddsGet(`/odds/fixtures?from=${iso((ts[0] || Date.now()) - 864e5)}&to=${iso((ts[ts.length - 1] || Date.now()) + 864e5)}`);
       if (fx.error) log.push('OddsPapi: ' + fx.error); else F = fx.fixtures || [];
     } catch (e) { log.push('OddsPapi: ' + e.message); }
     for (let i = 0; i < list.length; i++) {
@@ -7101,10 +7101,18 @@ function scanInit() {
   scanQuota();
   anaRawInfo();
 }
+// every OddsPapi request goes through here: the Worker answers only this app and keeps the last 10 calls of the month
+async function oddsGet(path) {
+  const d = await fetch(path, { headers: { 'X-Palat-Veto': '1' } }).then(r => r.json());
+  const en = _lang === 'en';
+  if (d && d.error === 'quota floor') d.error = en ? 'monthly quota almost used up, the last 10 calls are kept as a reserve' : 'měsíční kvóta je skoro vyčerpaná, posledních 10 volání zůstává jako rezerva';
+  if (d && d.error === 'quota unknown') d.error = en ? 'quota could not be checked, nothing was sent' : 'nepodařilo se ověřit kvótu, nic se neodeslalo';
+  return d;
+}
 async function scanQuota() {
   const el = document.getElementById('scan-quota'); if (!el) return;
   try {
-    const q = await fetch('/odds/account').then(r => r.json());
+    const q = await oddsGet('/odds/account');
     if (q && q.limit != null) el.textContent = `OddsPapi: ${q.used} / ${q.limit}` + (_lang === 'en' ? ' calls this month' : ' volání tento měsíc');
   } catch (e) { /* offline or local file */ }
 }
@@ -7163,7 +7171,7 @@ async function scanRun() {
   const isoD = (d) => `${d.getFullYear()}-${_pad2(d.getMonth() + 1)}-${_pad2(d.getDate())}`;
   msg(en ? 'Loading the OddsPapi fixture list...' : 'Načítám seznam zápasů z OddsPapi...');
   let fx;
-  try { fx = await fetch(`/odds/fixtures?from=${isoD(d0)}&to=${isoD(d1)}`).then(r => r.json()); }
+  try { fx = await oddsGet(`/odds/fixtures?from=${isoD(d0)}&to=${isoD(d1)}`); }
   catch (e) { msg((en ? 'Error: ' : 'Chyba: ') + e.message); return; }
   if (fx.error) { msg('OddsPapi: ' + fx.error); return; }
   const F = fx.fixtures || [];
@@ -7186,7 +7194,7 @@ async function scanRun() {
       let d = force ? null : scanCacheGet(f.id);
       if (!d) {
         msg((en ? 'Loading odds ' : 'Načítám kurzy ') + `${n}/${rows.length}: ${r.a} - ${r.b}`);
-        try { d = await fetch(`/odds/fixture/${f.id}`).then(x => x.json()); } catch (e) { d = { error: e.message }; }
+        try { d = await oddsGet(`/odds/fixture/${f.id}`); } catch (e) { d = { error: e.message }; }
         if (!d.cached) calls++;
         if (!d.error) scanCachePut(f.id, d);
       }
@@ -7271,7 +7279,7 @@ async function sharpFetch(id) {
     const base = e.matchStart ? new Date(e.matchStart) : new Date();
     const d0 = new Date(Math.max(Date.now(), base.getTime()) - 86400000), d1 = new Date(Math.max(Date.now(), base.getTime()) + 3 * 86400000);
     const iso = (d) => d.toISOString().slice(0, 10);
-    const fr = await fetch(`/odds/fixtures?from=${iso(d0)}&to=${iso(d1)}`).then(r => r.json());
+    const fr = await oddsGet(`/odds/fixtures?from=${iso(d0)}&to=${iso(d1)}`);
     if (fr.error) { say(fr.error === 'no key' ? (en ? 'OddsPapi key is not set on the Worker yet.' : 'Klíč OddsPapi zatím není nastavený ve Workeru.') : 'OddsPapi: ' + fr.error); return; }
     const cands = (fr.fixtures || []).filter(f => (sharpSame(f.t1, e.team1) && sharpSame(f.t2, e.team2)) || (sharpSame(f.t1, e.team2) && sharpSame(f.t2, e.team1)));
     cands.sort((a, b) => (a.status === 'Upcoming' ? 0 : 1) - (b.status === 'Upcoming' ? 0 : 1) || Math.abs(new Date(a.start) - base) - Math.abs(new Date(b.start) - base));
@@ -7279,7 +7287,7 @@ async function sharpFetch(id) {
     if (!f) { say(en ? 'Match not found on OddsPapi (next 3 days).' : 'Zápas na OddsPapi nenalezen (příští 3 dny).'); return; }
     if (!f.hasOdds) { say(en ? `Found (${f.tour}), but no odds listed yet.` : `Nalezeno (${f.tour}), ale zatím bez kurzů.`); return; }
     say(en ? 'Loading odds...' : 'Načítám kurzy...');
-    const od = await fetch(`/odds/fixture/${f.id}`).then(r => r.json());
+    const od = await oddsGet(`/odds/fixture/${f.id}`);
     if (od.error) { say('OddsPapi: ' + od.error); return; }
     const flip = !sharpSame(f.t1, e.team1);
     const markets = {};

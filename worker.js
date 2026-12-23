@@ -88,14 +88,31 @@ async function feed(off, ctx) {
 // compact summary (vig-free probabilities), never the key.
 const OP_BASE = 'https://api.oddspapi.io/v4';
 const OP_SPORT_CS2 = 17;
+// Quota guard (quota is shared with the Dota tool): /odds/ answers only the app itself (same-origin request with the
+// X-Palat-Veto header) and refuses paid calls once OP_FLOOR or fewer calls are left this month.
+const OP_FLOOR = 10;
 const OP_SHARP = ['pinnacle', 'polymarket', 'kalshi'];
 const OP_MARKETS = { winner: [171, 171, 172], map1: [1747, 1747, 1748], map2: [1749, 1749, 1750], map3: [1751, 1751, 1752], maps25: [173, 173, 174] };
+
+async function opAccount(key) {
+  // /v4/account never uses quota; only the two counters leave the Worker (the response also carries the key).
+  let up;
+  try { up = await fetch(`${OP_BASE}/account?apiKey=${encodeURIComponent(key)}`, { headers: { 'Accept': 'application/json' } }); }
+  catch (e) { return { ok: false, status: 502, error: 'upstream unreachable' }; }
+  if (!up.ok) return { ok: false, status: up.status, error: 'upstream ' + up.status };
+  const d = await up.json();
+  const sub = (d.subscriptions || []).find(x => x.is_active) || (d.subscriptions || [])[0] || {};
+  return { ok: true, limit: sub.request_limit ?? null, used: sub.request_count ?? null };
+}
 
 async function opFetch(key, path, env, ctx, ttl) {
   const cache = caches.default;
   const cacheKey = new Request('https://oddspapi.cache/' + path);
   const hit = await cache.match(cacheKey);
   if (hit) return { ok: true, data: await hit.json(), cached: true };
+  const acc = await opAccount(key);          // free call; without a known state nothing paid is sent
+  if (!acc.ok) return { ok: false, status: acc.status, error: 'quota unknown' };
+  if (acc.limit != null && acc.used != null && acc.limit - acc.used <= OP_FLOOR) return { ok: false, status: 429, error: 'quota floor' };
   const sep = path.includes('?') ? '&' : '?';
   let up;
   try {
@@ -146,23 +163,22 @@ function opSummary(d) {
 
 async function handleOdds(request, url, env, ctx) {
   if (request.method !== 'GET') return json({ error: 'method not allowed' }, 405);
+  const site = request.headers.get('Sec-Fetch-Site');
+  if (request.headers.get('X-Palat-Veto') !== '1' || (site && site !== 'same-origin')) return json({ error: 'forbidden' }, 403);
   const key = env.ODDSPAPI_KEY || env.OddsPapi || env.ODDSPAPI;
   if (!key) return json({ error: 'no key', hint: 'set the ODDSPAPI_KEY secret on the palat-veto Worker' }, 503);
   const p = url.pathname.slice(6);
   let m;
   if (p === 'account') {
-    // /v4/account never uses quota; only the two counters leave the Worker (the response also carries the key).
-    let up;
-    try { up = await fetch(`${OP_BASE}/account?apiKey=${encodeURIComponent(key)}`, { headers: { 'Accept': 'application/json' } }); }
-    catch (e) { return json({ error: 'upstream unreachable' }, 502); }
-    if (!up.ok) return json({ error: 'upstream ' + up.status }, up.status);
-    const d = await up.json();
-    const sub = (d.subscriptions || []).find(x => x.is_active) || (d.subscriptions || [])[0] || {};
-    return json({ limit: sub.request_limit ?? null, used: sub.request_count ?? null });
+    const a = await opAccount(key);
+    if (!a.ok) return json({ error: a.error }, a.status);
+    return json({ limit: a.limit, used: a.used, floor: OP_FLOOR });
   }
   if (p === 'fixtures') {
     const from = url.searchParams.get('from') || '', to = url.searchParams.get('to') || '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return json({ error: 'bad dates' }, 400);
+    const days = (Date.parse(to) - Date.parse(from)) / 864e5;
+    if (!(days >= 0 && days <= 14)) return json({ error: 'bad date range' }, 400);
     const r = await opFetch(key, `fixtures?sportId=${OP_SPORT_CS2}&from=${from}&to=${to}`, env, ctx, 1800);
     if (!r.ok) return json({ error: r.error }, r.status);
     const list = (Array.isArray(r.data) ? r.data : []).map(f => ({ id: f.fixtureId, start: f.startTime, status: f.statusName,
