@@ -78,3 +78,5 @@
 2026-12-26T00:23:31+00:00 lineups: fetched 7 (empty 6), still missing 0, stored 14956
 2026-12-26T06:24:18+00:00 matches: since 2025-11-21, pages 158, added 1, total 16272
 2026-12-26T06:24:22+00:00 lineups: fetched 7 (empty 7), still missing 0, stored 14957
+2026-12-26T15:04:24+00:00 matches: since 2025-11-21, pages 158, added 5, total 16277
+2026-12-26T15:04:29+00:00 lineups: fetched 10 (empty 6), still missing 0, stored 14962
