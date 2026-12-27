@@ -7170,18 +7170,30 @@ async function anaWatchPin() {
   let ok = 0;
   try {
     if (Date.now() - (+localStorage.getItem(ANA_CLOSE_LOCK) || 0) < 60e3) return 0;
-    const obs = await anaWatchAll('obs'), have = {}, M = {}, C = anaFxCands();
+    const obs = await anaWatchAll('obs'), have = {}, M = {};
+    let C = anaFxCands();
     (await anaWatchAll('pin')).forEach(x => { have[x.id] = x; });
     obs.forEach(o => { M[o.id] = o; });
-    for (const o of Object.values(M)) {
-      const old = have[o.id];
-      if (Date.now() < o.t + 2.5 * 3600e3 || (old && (old.S || old.n >= 4 || Date.now() - old.at < 12 * 3600e3))) continue;
+    const find = (o) => {
       let best = null;
       for (const c of C) {
         const d = Math.abs(c[3] - o.t); if (d > 6 * 3600e3 || (best && d >= best.d)) continue;
         const f0 = sharpSame(c[1], o.a) && sharpSame(c[2], o.b), f1 = sharpSame(c[1], o.b) && sharpSame(c[2], o.a);
         if (f0 || f1) best = { id: c[0], d, s: c[3], fl: !f0 };
       }
+      return best;
+    };
+    // watched matches that were in no scan need their OddsPapi id: one match list (1 call of the quota) at most every 5 days
+    const lost = Object.values(M).filter(o => !have[o.id] && Date.now() > o.t + 2.5 * 3600e3 && Date.now() - o.t < 9 * 864e5 && !find(o)).map(o => o.t).sort((x, y) => x - y);
+    if (anaWatchOn() && lost.length >= 5 && Date.now() - lost[0] > 5 * 864e5 && Date.now() - (+localStorage.getItem('vp_ana_fxlook') || 0) > 5 * 864e5) {
+      localStorage.setItem('vp_ana_fxlook', String(Date.now()));
+      const day = (t) => new Date(t).toISOString().slice(0, 10);
+      try { const j = await oddsGet(`/odds/fixtures?from=${day(lost[0])}&to=${day(Math.min(lost[lost.length - 1] + 864e5, lost[0] + 9 * 864e5))}`); if (j && j.fixtures) { anaFxKeep(j.fixtures); C = anaFxCands(); } } catch (e) { console.warn('watch fixtures', e); }
+    }
+    for (const o of Object.values(M)) {
+      const old = have[o.id];
+      if (Date.now() < o.t + 2.5 * 3600e3 || (old && (old.S || old.n >= 4 || Date.now() - old.at < 12 * 3600e3))) continue;
+      const best = find(o);
       if (!best) continue;
       const { books, stop } = await anaHistBooks(best.id);
       if (stop) break;
@@ -7254,7 +7266,7 @@ async function anaWatchRender() {
     + (s.bands.some(b => b.n) ? tbl(`<tr>${th(en ? 'Time to start' : 'Do začátku')}${th(en ? 'Hourly steps' : 'Hodinových kroků')}${th(en ? 'Odds changed' : 'Kurz se změnil')}${th(en ? 'Average move' : 'Průměrný pohyb')}</tr>` + s.bands.map((b, i) => `<tr>${td(bn[i])}${td(b.n)}${td(b.n ? `${anaPct(b.ch / b.n)} ${small(`(${b.ch})`)}` : '-')}${td(b.ch ? pp(b.d / b.ch) : '-')}</tr>`).join('')) : '')
     + (s.pins ? tbl(`<tr>${th(en ? 'Tipsport read after a Pinnacle move' : 'Čtení Tipsportu po pohybu Pinnacle')}${th(en ? 'Moves' : 'Pohybů')}${th(en ? 'Tipsport followed' : 'Tipsport dorovnal')}${th(en ? 'EV still 2 % or more' : 'EV ještě aspoň 2 %')}</tr>` + s.ages.map(g => `<tr>${td(`${g.b[0]}-${g.b[1]} min`)}${td(g.n)}${td(g.n ? anaPct(g.fo / g.n) : '-')}${td(g.n ? `${g.ev} ${small('/ ' + g.n)}` : '-')}</tr>`).join(''))
       + note(en ? `Matches with a Pinnacle history: ${s.pins}. Move = at least 2 pp and 5 % within 5 minutes. Under about 20 moves per row the numbers are only a hint. Data analysis, not betting advice.` : `Zápasů s historií Pinnacle: ${s.pins}. Pohyb = aspoň 2 p. b. a 5 % během 5 minut. Pod zhruba 20 pohybů na řádek je to jen náznak. Analýza dat, ne doporučení k sázce.`)
-      : note(en ? 'The comparison with Pinnacle appears after the first watched matches finish. It works for matches from the scans.' : 'Srovnání s Pinnacle se objeví, až skončí první sledované zápasy. Funguje u zápasů ze skenů.'))
+      : note(en ? 'The comparison with Pinnacle fills in by itself after the matches: at once for scanned ones, for the others about every 5 days (1 call of the quota).' : 'Srovnání s Pinnacle se doplní samo po zápasech: u naskenovaných hned, u ostatních asi jednou za 5 dní (1 volání z kvóty).'))
     + (s.rows.length ? `<details data-m style="margin-top:8px"${wasOpen ? ' open' : ''}><summary style="cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--accent,#3d6fff)">${en ? 'match by match' : 'po jednotlivých zápasech'}</summary>` + tbl(`<tr>${th(en ? 'Match' : 'Zápas')}${th(en ? 'First odds' : 'První kurz')}${th(en ? 'Last odds' : 'Poslední kurz')}${th(en ? 'Readings' : 'Čtení')}${th(en ? 'Changes' : 'Změn')}${th(en ? 'Biggest step' : 'Největší krok')}</tr>` + s.rows.slice(0, 60).map(r => `<tr>${td(`${E(r.o.a)} - ${E(r.o.b)}<br>${small(dt(r.o.t))}`)}${td(r.f.w.map(x => x.toFixed(2)).join(' : '))}${td(r.o.w.map(x => x.toFixed(2)).join(' : '))}${td(r.n)}${td(r.ch)}${td(r.n > 1 ? pp(r.mx) : '-')}</tr>`).join(''))
       + `<a href="#" style="font-family:var(--mono);font-size:10px;color:var(--accent,#3d6fff)" onclick="event.preventDefault();anaWatchExport()">${en ? 'download readings (JSON)' : 'stáhnout čtení (JSON)'}</a></details>` : '') + '</details>';
 }
