@@ -6833,30 +6833,123 @@ function anaTrkStats() {
   }
   return S;
 }
-// closing price of the followed selections: matches of the loaded list that start within 90 minutes, 1 call each
-function anaTrkDue() {
-  const T = anaGet(ANA_TIP_KEY, null); if (!T) return [];
-  const H = loadHistoryArr(), now = Date.now();
-  return T.m.map(m => ({ m, e: H.find(e => e && e.tipsport && String(e.tipsport.id) === String(m.id)) }))
-    .filter(({ m, e }) => { const s = Date.parse(m.t) - now; return e && e.tipsport.trk && e.sharpMarket && e.sharpMarket.fixtureId && s > 0 && s < 90 * 60e3 && !(e.tipsport.trk.close && now - Date.parse(e.tipsport.trk.close.at) < 20 * 60e3); });
+// ── closing prices by themselves (27.12.2026) ──
+// OddsPapi keeps the whole price history of a finished match and gives it for free (no quota, 3 bookmakers per call,
+// about 5 s between calls). So nothing has to run at the start of a match: whenever the app is opened, finished matches
+// without a closing price get it from the history. Kalshi is left out (16 MB per match), Polymarket is not offered there.
+const ANA_CLOSE_GROUPS = ['pinnacle,bet365,1xbet', 'stake,betway,betano'], ANA_CLOSE_LOCK = 'vp_close_lock';
+const ANA_CLOSE_MK = { winner: [171, 171, 172], map1: [1747, 1747, 1748], map2: [1749, 1749, 1750], map3: [1751, 1751, 1752], maps25: [173, 173, 174] };
+// last active price at or before the start
+function anaLastPrice(book, mid, oid, start) {
+  const L = book && book.markets && book.markets[mid] && book.markets[mid].outcomes && book.markets[mid].outcomes[oid];
+  const A = L && L.players && L.players['0'];
+  if (!Array.isArray(A)) return null;
+  let best = null, bt = -1;
+  for (const x of A) { const t = Date.parse(x.createdAt); if (x.active !== false && x.price > 1 && t <= start && t >= bt) { best = +x.price; bt = t; } }
+  return best;
 }
-async function anaTrkClose() {
-  if (_anaBusy) return;
-  _anaBusy = true;
-  const en = anaEn(), L = anaTrkDue(); let ok = 0, err = '';
-  try {
-    for (const { m, e } of L) {
-      anaMsg((en ? 'Closing prices: ' : 'Závěrečné ceny: ') + `${m.a} - ${m.b}`);
-      const d = await oddsGet(`/odds/fixture/${e.sharpMarket.fixtureId}`);
-      if (d.error) { err = d.error; if (d.code === 'quota floor') break; await anaSleep(2500); continue; }
-      const fE = !!e.tipsport.flip, rep = anaCompute(m, e, fE, { markets: d.markets || {}, flip: !!e.sharpMarket.flip !== fE }, e.tipsport.source, null);
-      const h = loadHistoryArr(), x = h.find(q => q.id === e.id), t = x.tipsport.trk, p = (k) => { const r = rep.rows.find(q => q.key === k); return r && r.fair != null ? Math.round(r.fair * 1e4) / 1e4 : null; };
-      t.close = { at: new Date().toISOString(), prob: p(t.prob.key), val: p(t.val.key) };
-      localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); ok++;
+function anaCloseMarkets(books, start) {
+  const out = {};
+  for (const [k, [mid, o1, o2]] of Object.entries(ANA_CLOSE_MK)) {
+    const rows = [];
+    for (const [name, b] of Object.entries(books)) {
+      const a = anaLastPrice(b, mid, o1, start), c = anaLastPrice(b, mid, o2, start);
+      if (!a || !c) continue;
+      const over = 1 / a + 1 / c;
+      if (over >= 0.98 && over <= 1.25) rows.push({ name, a, c, p1: (1 / a) / over });
     }
-    anaMsg((en ? `Closing prices saved: ${ok}/${L.length}.` : `Závěrečné ceny uložené: ${ok} z ${L.length}.`) + (err ? ' OddsPapi: ' + err : ''));
-  } catch (x) { console.error('anaTrkClose', x); anaMsg((en ? 'Error: ' : 'Chyba: ') + x.message); }
-  finally { _anaBusy = false; anaRender(); try { scanQuota(); } catch (e) {} }
+    if (!rows.length) continue;
+    const ps = rows.map(r => r.p1).sort((x, y) => x - y), h = Math.floor(ps.length / 2), pin = rows.find(r => r.name === 'pinnacle');
+    out[k] = { n: rows.length, p1Median: ps.length % 2 ? ps[h] : (ps[h - 1] + ps[h]) / 2, sharp: pin ? { pinnacle: { p1: pin.p1 } } : {} };
+  }
+  return out;
+}
+// closing chance of one selection, X = {w, m1, m2, m3, o} for Tipsport team A; derived ones as in the report
+function anaCloseP(key, X, bo3) {
+  const [k, x, y, z] = key.split(':'), inv = (p, yes) => p == null ? null : yes ? p : 1 - p;
+  if (k === 'w' || /^m\d$/.test(k)) return inv(X[k], x === 'a');
+  if (!bo3) return null;
+  if (k === 'tot') return x === '2.5' ? inv(X.o, y === 'o') : null;
+  if (X.w == null || X.o == null || X.m3 == null) return null;
+  const D = { '2:0': X.w - X.o * X.m3, '2:1': X.o * X.m3, '1:2': X.o * (1 - X.m3), '0:2': 1 - X.w - X.o * (1 - X.m3) };
+  if (Object.values(D).some(v => v < -0.02 || v > 1.02)) return null;
+  if (k === 'cs') return D[x + ':' + y] == null ? null : Math.max(0, D[x + ':' + y]);
+  if (k === 'tm' && y === '0.5') return inv(x === 'a' ? 1 - D['0:2'] : 1 - D['2:0'], z === 'o');
+  if (k === 'tm' && y === '1.5') return inv(x === 'a' ? X.w : 1 - X.w, z === 'o');
+  return null;
+}
+const anaCloseStart = (e) => { const a = Date.parse((e.sharpMarket && e.sharpMarket.start) || ''), b = Date.parse(e.matchStart || ''); return isFinite(a) ? a : b; };
+// finished matches still without a closing price; one without any history is tried 4 times, at most twice a day
+function anaCloseList() {
+  const now = Date.now();
+  return loadHistoryArr().filter(e => {
+    const tp = e && e.tipsport, t = tp && tp.trk;
+    if (!t || t.close || !e.sharpMarket || !e.sharpMarket.fixtureId) return false;
+    const s = anaCloseStart(e);
+    return isFinite(s) && now > s + 2.5 * 3600e3 && (t.ctry || 0) < 4 && !(t.cat && now - Date.parse(t.cat) < 12 * 3600e3);
+  });
+}
+async function anaCloseAuto() {
+  const L = anaCloseList();
+  if (!L.length) return 0;
+  const lock = +localStorage.getItem(ANA_CLOSE_LOCK) || 0;
+  if (Date.now() - lock < 60e3) return 0;                      // another tab is doing it
+  const box = () => document.getElementById('ana-close-msg'), en = anaEn();
+  let ok = 0, first = true;
+  for (let i = 0; i < L.length; i++) {
+    const e = L[i], books = {}; let miss = 0, stop = false;
+    if (box()) box().textContent = (en ? 'Loading closing prices: ' : 'Načítám závěrečné ceny: ') + `${i + 1}/${L.length}`;
+    for (const g of ANA_CLOSE_GROUPS) {
+      localStorage.setItem(ANA_CLOSE_LOCK, String(Date.now()));
+      if (!first) await anaSleep(5300);
+      first = false;
+      let r = null, d = null;
+      try { r = await fetch(`/odds/history/${encodeURIComponent(e.sharpMarket.fixtureId)}?b=${g}`, { headers: { 'X-Palat-Veto': '1' } }); if (r.ok) d = await r.json(); } catch (x) { stop = true; break; }
+      if (r.status === 404) { miss++; continue; }
+      if (!d) { if (r.status !== 400) { stop = true; break; } miss++; continue; }
+      Object.assign(books, d.bookmakers || {});
+    }
+    if (stop) break;                                            // offline, rate limit or quota used up: next time
+    const h = loadHistoryArr(), x = h.find(q => q.id === e.id), t = x && x.tipsport && x.tipsport.trk;
+    if (!t || t.close) continue;
+    const start = anaCloseStart(x), M = anaCloseMarkets(books, start), fl = !!x.sharpMarket.flip !== !!x.tipsport.flip;
+    const X = {}, S = {};
+    [['w', 'winner'], ['m1', 'map1'], ['m2', 'map2'], ['m3', 'map3'], ['o', 'maps25']].forEach(([k, m]) => { const q = anaMix(M[m], fl, k === 'o'); if (q) X[k] = Math.round(q.p * 1e4) / 1e4; });
+    const bo3 = !/BO1|BO5/i.test(x.format || ''), r4 = (p) => p == null ? null : Math.round(p * 1e4) / 1e4;
+    const cp = r4(anaCloseP(t.prob.key, X, bo3)), cv = r4(anaCloseP(t.val.key, X, bo3));
+    if (cp == null && cv == null) { t.ctry = (t.ctry || 0) + 1; t.cat = new Date().toISOString(); }
+    else {
+      const w = M.winner || Object.values(M)[0];
+      t.close = { at: new Date(start).toISOString(), prob: cp, val: cv, pin: w && w.sharp.pinnacle ? 1 : 0, n: w ? w.n : 0, x: X }; ok++;
+    }
+    try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); } catch (q) { console.error('anaCloseAuto save', q); break; }
+  }
+  localStorage.removeItem(ANA_CLOSE_LOCK);
+  if (box()) box().textContent = '';
+  if (ok && !_anaBusy) anaRender();
+  return ok;
+}
+function anaTrkName(key, tp) {
+  const en = anaEn(), [k, x, y, z] = key.split(':'), nm = (s) => s === 'a' ? tp.a : tp.b;
+  if (k === 'w') return (en ? 'Match: ' : 'Zápas: ') + nm(x);
+  if (/^m\d$/.test(k)) return (en ? `Map ${k[1]}: ` : `${k[1]}. mapa: `) + nm(x);
+  if (k === 'tot') return (en ? (y === 'o' ? 'Maps over ' : 'Maps under ') : (y === 'o' ? 'Map více než ' : 'Map méně než ')) + x;
+  if (k === 'tm') return `${nm(x)}: ${en ? (z === 'o' ? 'maps over ' : 'maps under ') : (z === 'o' ? 'map více než ' : 'map méně než ')}${y}`;
+  return (en ? 'Score ' : 'Skóre ') + x + ':' + y;
+}
+function anaTrkTable(th, td, tbl, small) {
+  const en = anaEn(), E = _riEsc;
+  const L = loadHistoryArr().filter(e => e && e.tipsport && e.tipsport.trk).sort((x, y) => String(y.matchStart).localeCompare(String(x.matchStart))).slice(0, 40);
+  if (!L.length) return '';
+  const cell = (e, x, c) => {
+    const tp = e.tipsport, sc = e.actual && e.actual.score, w = sc && sc.t1 != null ? anaTrkSettle(x.key, { a: tp.flip ? sc.t2 : sc.t1, b: tp.flip ? sc.t1 : sc.t2, mw: tp.trk.mw || '' }) : null;
+    const v = c != null ? x.odd * c - 1 : null;
+    return td(`${w == null ? '' : `<span style="color:${w ? 'var(--green)' : 'var(--red)'}">${w ? '✓' : '✗'}</span> `}${E(anaTrkName(x.key, tp))} <b>${x.odd.toFixed(2)}</b>`) + td(anaEvTxt(x.ev)) + td(v == null ? '-' : `<span style="color:${v > 0 ? 'var(--green)' : 'var(--text2)'}">${anaEvTxt(v)}</span>`);
+  };
+  return tbl(`<tr>${th(en ? 'Match' : 'Zápas')}${th(en ? 'Most probable' : 'Nejpravděpodobnější')}${th('EV')}${th('CLV')}${th(en ? 'Best price' : 'Nejlepší cena')}${th('EV')}${th('CLV')}${th(en ? 'Closing price' : 'Závěrečná cena')}</tr>` + L.map(e => {
+    const t = e.tipsport.trk, c = t.close || {}, d = new Date(e.matchStart), wait = Date.now() < anaCloseStart(e) + 2.5 * 3600e3;
+    return `<tr>${td(`${E(e.tipsport.a)} - ${E(e.tipsport.b)}<br>${small(isFinite(d) ? d.toLocaleDateString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric' }) : '')}`)}${cell(e, t.prob, c.prob)}${cell(e, t.val, c.val)}${td(small(t.close ? (c.pin ? 'Pinnacle' : `${en ? 'median of' : 'medián'} ${c.n}`) : wait ? (en ? 'after the match' : 'po zápase') : (t.ctry ? (en ? 'no history on OddsPapi' : 'OddsPapi historii nemá') : (en ? 'waiting' : 'čeká'))))}</tr>`;
+  }).join(''));
 }
 
 // ── the batch ──
@@ -6930,8 +7023,11 @@ async function anaRun() {
     _anaBusy = false;
     anaRender();
     try { scanQuota(); } catch (e) {}
+    anaCloseAuto().catch(e => console.warn('anaCloseAuto', e));
   }
 }
+// closing prices of finished matches, a few seconds after the app opens (any tab of the app)
+window.addEventListener('load', () => setTimeout(() => { anaTrkFill().catch(() => 0).then(() => anaCloseAuto()).catch(e => console.warn('anaCloseAuto', e)); }, 4000));
 
 // ── rendering ──
 const anaPct = (p) => p == null || !isFinite(p) ? '-' : (p * 100).toFixed(1) + ' %';
@@ -7111,14 +7207,15 @@ function anaRender() {
   }
 
   // ── what pays off: most probable vs best price ──
-  const ts = anaTrkStats(), due = anaTrkDue();
+  const ts = anaTrkStats();
   if (ts.prob.n + ts.prob.open + ts.val.open) {
     const line = (l, s) => `<tr>${td(l)}${td(`${s.n}${s.open ? ' ' + small(`+ ${s.open} ${en ? 'open' : 'čeká'}`) : ''}`)}${td(s.n ? `${anaPct(s.win / s.n)} ${small(`(${s.win}/${s.n})`)}` : '-')}${td(s.n ? (s.odd / s.n).toFixed(2) : '-')}${td(s.n ? anaEvTxt(s.ev / s.n) : '-')}${td(s.n ? `<b>${anaEvTxt(s.ret / s.n - 1)}</b>` : '-')}${td(s.cn ? `${anaEvTxt(s.clv / s.cn)} ${small('(' + s.cn + ')')}` : '-')}</tr>`;
     h += `<details open style="margin-top:20px"><summary class="v3-sec-title" style="cursor:pointer">${en ? 'What pays off' : 'Co vychází lépe'}</summary>`
       + tbl(`<tr>${th(en ? 'One selection per match' : 'Jeden výběr na zápas')}${th(en ? 'Settled' : 'Vyhodnoceno')}${th(en ? 'Hit rate' : 'Úspěšnost')}${th(en ? 'Avg odds' : 'Prům. kurz')}${th(en ? 'EV at scan' : 'EV při skenu')}${th('ROI')}${th('CLV')}</tr>`
         + line(en ? 'Most probable' : 'Nejpravděpodobnější', ts.prob) + line(en ? 'Best price' : 'Nejlepší cena', ts.val) + line(en ? 'Best price, only EV above 0' : 'Nejlepší cena, jen EV nad 0', ts.pos))
       + `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin:6px 0 0;line-height:1.7">${en ? 'Flat stake of 1 on paper, not your bets. Under about 100 matches ROI is mostly luck; EV and CLV say more.' : 'Na papíře, vždy vklad 1, ne tvoje sázky. Pod zhruba 100 zápasů je ROI hlavně náhoda, víc říká EV a CLV.'}
-      ${due.length ? `<br><button class="v3-export-btn" style="${btn};padding:5px 10px;font-size:10px;margin-top:6px" onclick="anaTrkClose()">${en ? `Save closing prices: ${due.length} matches (${due.length} OddsPapi calls)` : `Uložit závěrečné ceny: zápasů ${due.length} (volání OddsPapi: ${due.length})`}</button>` : `<br>${en ? 'For CLV: 90 minutes before a match a button for its closing price appears here (1 call per match).' : 'Pro CLV: 90 minut před zápasem se tu objeví tlačítko na závěrečnou cenu (1 volání na zápas).'}`}</div></details>`;
+      <br>${en ? 'CLV = Tipsport odds at the scan against the closing market price. It is filled in by itself after the match when the app is opened, without using the quota.' : 'CLV = kurz Tipsportu při skenu proti závěrečné ceně trhu. Doplní se samo po zápase, jakmile aplikaci otevřeš, a nestojí kvótu.'} <span id="ana-close-msg" style="color:var(--text)"></span></div>
+      <details style="margin-top:8px"><summary style="cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--accent,#3d6fff)">${en ? 'match by match' : 'po jednotlivých zápasech'}</summary>${anaTrkTable(th, td, tbl, small)}</details></details>`;
   }
   const cst = anaScoreStats();
   h += `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-top:18px;line-height:1.8">${en ? 'Data for backtests' : 'Data pro backtesty'}: ${cst.n ? (en
@@ -7265,7 +7362,7 @@ function scanInit() {
   const en = _lang === 'en';
   const set = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
   try { anaRender(); } catch (e) { console.error('anaRender', e); }
-  if (!window._anaTrkInit) { window._anaTrkInit = true; anaTrkFill().then(n => { if (n && !_anaBusy) anaRender(); }).catch(e => console.warn('anaTrkFill', e)); }
+  if (!window._anaTrkInit) { window._anaTrkInit = true; anaTrkFill().catch(() => 0).then(n => { if (n && !_anaBusy) anaRender(); }).catch(e => console.warn('anaTrkFill', e)); }
   set('scan-title', en ? 'Paste the list by hand, without the bookmark (winner odds only)' : 'Ruční vložení výpisu bez záložky (jen kurzy na vítěze)');
   set('scan-intro', en
     ? 'Paste the Tipsport e-sports list (or the Counter Strike part). Each CS2 match gets the vig-free market price from OddsPapi (Pinnacle if listed, otherwise the median of all books) and the EV of the Tipsport odds against it. One match = 1 API call; results are cached for 20 minutes.'
