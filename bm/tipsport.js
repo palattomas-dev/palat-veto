@@ -146,7 +146,8 @@
       const readGames = async () => {
         const sp = await fetch('/rest/offer/v6/sports?fromResults=false&withLive=false').then(r => r.json()), found = {};
         const walk = (o) => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) { o.forEach(walk); return; }
-          if (o.type === 'SPORT') { const n = String(o.title || '').trim(), g = /\d\s*(v|vs|x|na)\s*\d|virtu/i.test(n) ? null : GAMES.find(x => x[1].test(n));   // not "Counter Strike 1v1", a duel of two players if (g && !found[o.id]) found[o.id] = g[0]; }
+          // not "Counter Strike 1v1", a duel of two players
+          if (o.type === 'SPORT') { const n = String(o.title || '').trim(), g = /\d\s*(v|vs|x|na)\s*\d|virtu/i.test(n) ? null : GAMES.find(x => x[1].test(n)); if (g && !found[o.id]) found[o.id] = g[0]; }
           for (const k in o) walk(o[k]); };
         walk(sp);
         return Object.entries(found);
