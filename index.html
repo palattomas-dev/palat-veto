@@ -6180,6 +6180,11 @@ const anaPair = (p) => Array.isArray(p) && anaOdd(p[0]) && anaOdd(p[1]) ? [anaOd
 
 // ── receiving data ──
 function anaReceiveTip(p) {
+  if (Array.isArray(p.m) && !p.m.length && !(p.miss || []).length) {   // nothing on offer: keep the last list, take the tickets
+    const n = anaBetStore(p.tk); anaRender();
+    anaMsg(anaEn() ? `No CS2 match on offer at Tipsport now. New tickets: ${n}.` : `Tipsport teď nemá v nabídce žádný zápas CS2. Nové tikety: ${n}.`);
+    return;
+  }
   const clean = [];
   for (const x of p.m || []) {
     if (!x || !x.a || !x.b || !anaPair(x.w)) continue;

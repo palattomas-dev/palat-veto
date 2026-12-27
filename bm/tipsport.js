@@ -37,7 +37,7 @@
       if (o.id && (o.nameFull || o.name) && o.dateClosed !== undefined && !seen.has(o.id)) { seen.add(o.id); list.push(o); return; }
       for (const k in o) walk(o[k]); };
     walk(oj);
-    if (!list.length) { say(cz ? 'v nabídce nejsou žádné zápasy Counter Strike.' : 'v ponuke nie sú žiadne zápasy Counter Strike.'); setTimeout(() => box.remove(), 6000); return; }
+    // no CS2 match on offer: the tickets are still read and handed over
     const out = [], miss = [];
     // number of the user's own tickets per match (the grey "1 tiket" label); the star is inMySelection
     let TC = {};
@@ -125,6 +125,7 @@
       for (let k = 0; k < 50 && !acked && !PV.w.closed; k++) { try { PV.w.postMessage({ type: 'palat-veto-tip', payload }, APP); } catch (e) { /* not loaded yet */ } await sleep(300); }
       window.removeEventListener('message', onMsg);
     }
+    if (acked && !list.length) { say(cz ? `v nabídce teď není žádný zápas Counter Strike, předány jen tikety: ${tk.length}.` : `v ponuke teraz nie je žiadny zápas Counter Strike, odovzdané len tikety: ${tk.length}.`); setTimeout(() => box.remove(), 6000); return; }
     if (acked) { say(cz ? `${out.length} zápasů je v aplikaci. Teď otevři HLTV a klikni na stejnou záložku.` : `${out.length} zápasov je v aplikácii. Teraz otvor HLTV a klikni na rovnakú záložku.`); setTimeout(() => box.remove(), 6000); return; }
     out.forEach(m => { delete m.raw; });
     delete payload.tk;                                          // tickets never go into the address
