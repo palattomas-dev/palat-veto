@@ -1435,7 +1435,7 @@ const TRANSLATIONS = {
     'opt-partial':    '⚠ Částečně',
     'opt-wrong':      '❌ Špatně',
     'import-title':   'HLTV Page HTML',
-    'footer-version': 'CS2 TRADER DASHBOARD · v4.1 - Veto + Probability',
+    'footer-version': 'CS2 TRADER DASHBOARD · v4.4 - Veto + Probability',
     'footer-author':  'Tomáš Palát',
     'modal-seq':     '🎯 Predikovaná sekvence veta',
     'modal-compare': '⚖ Predikce vs. Realita',
@@ -1458,7 +1458,7 @@ const TRANSLATIONS = {
   },
   en: {
     'th-was':         'WAS',
-    'footer-version': 'CS2 TRADER DASHBOARD · v4.1 - Veto + Probability',
+    'footer-version': 'CS2 TRADER DASHBOARD · v4.4 - Veto + Probability',
     'footer-author':  'Tomáš Palát',
     'modal-seq':      '🎯 Predicted veto sequence',
     'modal-was':      '⚖️ Veto Accuracy',
@@ -2583,7 +2583,7 @@ function h2hCounts(rec) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  CS2 VETO ENGINE — Production v4.1 - Veto + Probability
+//  CS2 VETO ENGINE — Production v4.4 - Veto + Probability
 //  Pure functions: calcConfidence · classifySignal · mapScore
 //  Pipeline: buildMatrix → simulateVeto → buildReason
 // ═══════════════════════════════════════════════════════════
@@ -7299,9 +7299,8 @@ async function anaRun() {
     anaMsg(en ? 'Updating results from bo3.gg...' : 'Aktualizuji výsledky z bo3.gg...');
     // an empty or cut-off match database would leave the model without team ratings, so it is downloaded in full first
     try {
-      const db = await bo3DbOpen(), okDb = (await bo3DbMeta(db, 'lastDate')) && (await bo3DbMeta(db, 'schema')) === BO3DB_SCHEMA;
-      await bo3Sync(okDb ? { quiet: true } : { full: true, onProgress: (p, d) => anaMsg((en ? 'Match database for team ratings (once, about 3 minutes): back to ' : 'Databáze zápasů pro hodnocení týmů (jednorázově, asi 3 minuty): zpět do ') + String(d).slice(0, 10)) });
-      if (!(await bo3DbMeta(db, 'lastDate'))) log.push(en ? 'match database incomplete, model without team ratings' : 'databáze zápasů není úplná, model je bez hodnocení týmů');
+      const h = await bo3Ensure({ onProgress: (p, d) => anaMsg((en ? 'Match database for team ratings (about 3 minutes): back to ' : 'Databáze zápasů pro hodnocení týmů (asi 3 minuty): zpět do ') + String(d).slice(0, 10)) });
+      if (!h.ok) log.push(en ? 'match database incomplete, team ratings may be missing' : 'databáze zápasů není úplná, hodnocení týmů může chybět');
     } catch (e) { console.warn('ana bo3Sync', e); log.push((en ? 'match database: ' : 'databáze zápasů: ') + e.message); }
     const nRes = await anaFillResults();
     try { await anaTrkFill(); } catch (e) { console.warn('anaTrkFill', e); }
@@ -9440,7 +9439,7 @@ function exportHistory() {
 
   const payload = {
     exported:     new Date().toISOString(),
-    version:      'CS2 Trader Dashboard v4.1 - Veto + Probability',
+    version:      'CS2 Trader Dashboard v4.4 - Veto + Probability',
     total:        all.length,
     vetoSaved:    vetoEntries.length,
     manualSaved:  manualEntries.length,
@@ -10460,7 +10459,7 @@ function bo3DbOpen() {
   });
 }
 function bo3DbTx(db, store, mode, fn) {
-  return new Promise((res, rej) => { const tx = db.transaction(store, mode); const st = tx.objectStore(store); const out = fn(st); tx.oncomplete = () => res(out && out.result !== undefined ? out.result : out); tx.onerror = () => rej(tx.error); });
+  return new Promise((res, rej) => { const tx = db.transaction(store, mode); const st = tx.objectStore(store); const out = fn(st); tx.oncomplete = () => res(out && out.result !== undefined ? out.result : out); tx.onerror = tx.onabort = () => rej(tx.error || new Error('database write aborted')); });
 }
 async function bo3DbMeta(db, key, val) {
   if (val === undefined) return new Promise((res) => { const tx = db.transaction('meta'); const q = tx.objectStore('meta').get(key); q.onsuccess = () => res(q.result); q.onerror = () => res(null); });
@@ -10469,7 +10468,43 @@ async function bo3DbMeta(db, key, val) {
 async function bo3DbAll(db) {
   return new Promise((res, rej) => { const tx = db.transaction('m'); const q = tx.objectStore('m').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); });
 }
-// Fetches feed pages from the newest until the stored range is reached (or 12 months back on the first run).
+// Is the stored range usable for ratings? Reference (bo3.gg, Dec 2026): 14 759 matches in 365 days, longest break 84 h
+// (New Year). A database can be marked as complete and still miss most rows, so this looks at the rows themselves.
+const BO3DB_MIN_ROWS = 7000, BO3DB_MAX_GAP_DAYS = 5, BO3DB_MIN_SPAN_DAYS = 350;
+function bo3RowsHealth(rows, now = Date.now()) {
+  const t = rows.map(m => Date.parse(m[1])).filter(x => x >= now - BO3R.DAYS * 864e5).sort((a, b) => a - b);
+  if (!t.length) return { ok: false, n: 0, gapDays: null, spanDays: 0 };
+  let gap = Math.max(0, now - t[t.length - 1]);
+  for (let i = 1; i < t.length; i++) if (t[i] - t[i - 1] > gap) gap = t[i] - t[i - 1];
+  const gapDays = gap / 864e5, spanDays = (now - t[0]) / 864e5;
+  return { ok: t.length >= BO3DB_MIN_ROWS && gapDays <= BO3DB_MAX_GAP_DAYS && spanDays >= BO3DB_MIN_SPAN_DAYS, n: t.length, gapDays, spanDays };
+}
+// Brings the database up to date and downloads it in full when it is empty, in the old format or has holes.
+// A repair that finished but did not help (a real break in the feed) is not repeated for 24 hours, unless forced.
+async function bo3Ensure(opts = {}) {
+  const db = await bo3DbOpen();
+  const okDb = (await bo3DbMeta(db, 'lastDate')) && (await bo3DbMeta(db, 'schema')) === BO3DB_SCHEMA;
+  await bo3Sync(okDb ? { budgetMs: 30000 } : { full: true, onProgress: opts.onProgress });
+  let h = bo3RowsHealth(await bo3DbAll(db));
+  if (okDb && !h.ok) {
+    const at = await bo3DbMeta(db, 'rebuiltAt');
+    if (opts.force || !at || Date.now() - Date.parse(at) > 864e5) {
+      await bo3Sync({ full: true, rebuild: true, onProgress: opts.onProgress });
+      h = bo3RowsHealth(await bo3DbAll(db));
+    }
+  }
+  return h;
+}
+async function bo3FeedPage(off) {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch('/bo3/feed?offset=' + off);
+      if (!r.ok) throw new Error('feed ' + r.status);
+      return (await r.json()).rows || [];
+    } catch (e) { if (i >= 2) throw e; await new Promise(res => setTimeout(res, 1500 * (i + 1))); }
+  }
+}
+// Fetches feed pages from the newest until the stored range is reached (or 12 months back on the first run or a rebuild).
 async function bo3Sync(opts = {}) {
   const db = await bo3DbOpen();
   // a database from before schema 2 is cleared and downloaded again in full
@@ -10479,24 +10514,24 @@ async function bo3Sync(opts = {}) {
     await bo3DbTx(db, 'meta', 'readwrite', st => st.clear());
   }
   const last = await bo3DbMeta(db, 'lastDate');
-  const stopAt = last ? new Date(Date.parse(last) - 3 * 864e5).toISOString() : new Date(Date.now() - BO3R.DAYS * 864e5).toISOString();
+  const fresh = !last || !!opts.rebuild;
+  const stopAt = !fresh ? new Date(Date.parse(last) - 3 * 864e5).toISOString() : new Date(Date.now() - BO3R.DAYS * 864e5).toISOString();
   const t0 = Date.now(), budget = opts.budgetMs || 8000, maxPages = opts.maxPages || 220;
   let off = 0, pages = 0, added = 0, newest = last || '', finished = false;
   while (pages < maxPages) {
     if (!opts.full && Date.now() - t0 > budget) break;
-    const r = await fetch('/bo3/feed?offset=' + off);
-    if (!r.ok) throw new Error('feed ' + r.status);
-    const rows = (await r.json()).rows || [];
-    if (!rows.length) { finished = true; break; }
+    const rows = await bo3FeedPage(off);
+    if (!rows.length) break;   // the feed ended before the wanted date: not complete
     await bo3DbTx(db, 'm', 'readwrite', st => { rows.forEach(x => st.put(x, x[0])); });
     added += rows.length; pages++;
     rows.forEach(x => { if (x[1] > newest) newest = x[1]; });
     if (opts.onProgress) opts.onProgress(pages, rows[rows.length - 1][1]);
-    if (rows[rows.length - 1][1] < stopAt || rows.length < 100) { finished = true; break; }
+    // only the date decides: a page can be shorter than 100, because matches without a start date are dropped on the way
+    if (rows[rows.length - 1][1] < stopAt) { finished = true; break; }
     off += 100;
   }
   // lastDate marks how far the stored range is complete; only move it when the gap to the old range was closed
-  if (finished || (!last && pages >= maxPages)) { await bo3DbMeta(db, 'lastDate', newest); await bo3DbMeta(db, 'syncedAt', new Date().toISOString()); if (!last) await bo3DbMeta(db, 'schema', BO3DB_SCHEMA); }
+  if (finished || (fresh && pages >= maxPages)) { await bo3DbMeta(db, 'lastDate', newest); await bo3DbMeta(db, 'syncedAt', new Date().toISOString()); if (fresh) { await bo3DbMeta(db, 'schema', BO3DB_SCHEMA); await bo3DbMeta(db, 'rebuiltAt', new Date().toISOString()); } }
   window._bo3Ratings = null;   // recompute on next use
   return { pages, added, complete: finished };
 }
@@ -10569,6 +10604,7 @@ async function bo3GetRatings() {
   if (!rows.length) return null;
   window._bo3Ratings = bo3RatingsFromRows(rows);
   window._bo3Ratings.matches = rows.length;
+  window._bo3Ratings.health = bo3RowsHealth(rows);
   window._bo3Ratings.lastDate = await bo3DbMeta(db, 'lastDate');
   return window._bo3Ratings;
 }
@@ -10594,14 +10630,15 @@ function bo3DbStatusText(RT) {
   const en = _lang === 'en';
   if (!RT && window._bo3DbOutdated) return en ? 'Match database: old format (map winners were sometimes dropped). Download it again (about two minutes).' : 'Databáze zápasů: starý formát (někdy se ztrácel vítěz mapy). Stáhni ji znovu (asi dvě minuty).';
   if (!RT) return en ? 'Match database: empty. Download it once (about a minute).' : 'Databáze zápasů: prázdná. Stáhni ji jednou (asi minuta).';
-  return (en ? 'Match database: ' : 'Databáze zápasů: ') + `${RT.matches} ${en ? 'matches' : 'zápasů'}, ${RT.games} ${en ? 'maps' : 'map'}` + (RT.lastDate ? `, ${en ? 'latest' : 'poslední'} ${String(RT.lastDate).slice(0, 10)}` : '');
+  return (en ? 'Match database: ' : 'Databáze zápasů: ') + `${RT.matches} ${en ? 'matches' : 'zápasů'}, ${RT.games} ${en ? 'maps' : 'map'}` + (RT.lastDate ? `, ${en ? 'latest' : 'poslední'} ${String(RT.lastDate).slice(0, 10)}` : '')
+    + (RT.health && !RT.health.ok ? (en ? '. Incomplete, download it again.' : '. Není úplná, stáhni ji znovu.') : '');
 }
 async function bo3SyncButton() {
   const el = document.getElementById('bo3-db-status'); const en = _lang === 'en';
   const say = (t) => { if (el) el.textContent = t; };
   try {
     say(en ? 'Downloading...' : 'Stahuji...');
-    await bo3Sync({ full: true, onProgress: (p, d) => say(`${en ? 'Downloading' : 'Stahuji'}: ${p} ${en ? 'pages' : 'stránek'}, ${en ? 'back to' : 'zpět do'} ${String(d).slice(0, 10)}`) });
+    await bo3Ensure({ force: true, onProgress: (p, d) => say(`${en ? 'Downloading' : 'Stahuji'}: ${p} ${en ? 'pages' : 'stránek'}, ${en ? 'back to' : 'zpět do'} ${String(d).slice(0, 10)}`) });
     const RT = await bo3GetRatings(); say(bo3DbStatusText(RT));
   } catch (e) { say((en ? 'Download failed: ' : 'Stažení selhalo: ') + e.message); }
 }
@@ -10794,7 +10831,7 @@ function migrateVetoOrder() {
 </script>
 
 <footer style="position:relative;z-index:1;border-top:1px solid #1e2540;padding:18px 24px;display:flex;align-items:center;justify-content:space-between">
-  <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:2px" data-i18n="footer-version">CS2 TRADER DASHBOARD · v4.1 - Veto + Probability</div>
+  <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:2px" data-i18n="footer-version">CS2 TRADER DASHBOARD · v4.4 - Veto + Probability</div>
   <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:1px" data-i18n="footer-author">Tomáš Palát</div>
 </footer>
 

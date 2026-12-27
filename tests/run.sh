@@ -9,5 +9,5 @@ node tests/worker.mjs
 python3 -m http.server 8123 >/dev/null 2>&1 & S=$!
 trap 'kill $S 2>/dev/null' EXIT
 sleep 1
-for t in closing_prices tickets bookmark_tickets hourly_watch; do echo "== $t"; python3 tests/$t.py; done
+for t in match_database closing_prices tickets bookmark_tickets hourly_watch; do echo "== $t"; python3 tests/$t.py; done
 echo "done: the last line of every block must be an empty error list []"
