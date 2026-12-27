@@ -91,6 +91,7 @@ const OP_SPORT_CS2 = 17;
 // Quota guard (quota is shared with the Dota tool): /odds/ answers only the app itself (same-origin request with the
 // X-Palat-Veto header) and refuses paid calls once OP_FLOOR or fewer calls are left this month.
 const OP_FLOOR = 10;
+const OP_HIST_BOOKS = ['pinnacle', 'bet365', '1xbet', 'stake', 'kalshi', 'polymarket', 'ggbet', 'betway', 'unibet', 'betano', 'thunderpick'];
 const OP_SHARP = ['pinnacle', 'polymarket', 'kalshi'];
 const OP_MARKETS = { winner: [171, 171, 172], map1: [1747, 1747, 1748], map2: [1749, 1749, 1750], map3: [1751, 1751, 1752], maps25: [173, 173, 174] };
 
@@ -206,6 +207,22 @@ async function handleOdds(request, url, env, ctx) {
     const list = (Array.isArray(r.data) ? r.data : []).map(f => ({ id: f.fixtureId, start: f.startTime, status: f.statusName,
       hasOdds: f.hasOdds, pinnacle: !!(f.externalProviders && f.externalProviders.pinnacleId), t1: f.participant1Name, t2: f.participant2Name, tour: f.tournamentName }));
     return json({ cached: r.cached, fixtures: list });
+  }
+  // Price history of a finished fixture: free (never uses the quota), at most 3 bookmakers per call, a few seconds
+  // between calls. The body is passed through unparsed (10 ms CPU limit), the app takes the last price before the start.
+  if ((m = p.match(/^history\/([A-Za-z0-9]{5,40})$/))) {
+    const b = (url.searchParams.get('b') || '').split(',').filter(Boolean);
+    if (!b.length || b.length > 3 || b.some(x => !OP_HIST_BOOKS.includes(x))) return json({ error: 'bad bookmakers' }, 400);
+    const path = `historical-odds?fixtureId=${m[1]}&bookmakers=${b.join(',')}`, ck = new Request('https://oddspapi.cache/' + path);
+    const hit = await caches.default.match(ck);
+    if (hit) return new Response(hit.body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Cached': '1' } });
+    let up;
+    try { up = await fetch(`${OP_BASE}/${path}&apiKey=${encodeURIComponent(key)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'palat-veto personal analytics tool' } }); }
+    catch (e) { return json({ error: 'upstream unreachable' }, 502); }
+    if (!up.ok) return json({ error: 'upstream ' + up.status }, up.status);
+    const [x1, x2] = up.body.tee();
+    ctx.waitUntil(caches.default.put(ck, new Response(x2, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400' } })));
+    return new Response(x1, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   }
   if ((m = p.match(/^fixture\/([A-Za-z0-9]{5,40})$/))) {
     const r = await opFetch(key, `odds?fixtureId=${m[1]}`, env, ctx, 180);
