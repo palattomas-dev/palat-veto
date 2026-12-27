@@ -1,6 +1,7 @@
 // CS2 Veto Predictor - Tipsport collector (run from the "Veto Predictor" bookmark on tipsport.sk / tipsport.cz).
 // Reads the Counter Strike prematch offer through Tipsport's own REST API in the user's browser session
-// (read-only: offer list and match detail, nothing is placed or changed) and hands the odds to the app.
+// (read-only: offer list, match detail and the list of the user's own tickets, nothing is placed or changed) and hands
+// it to the app. The tickets stay in the user's browser, the app only uses them to work out the CLV of real bets.
 (async () => {
   const PV = window.__pv || {};
   const APP = PV.A || 'https://palat-veto.palat-tomas.workers.dev';
@@ -92,7 +93,29 @@
       if (m.w) out.push(m); else miss.push(`${a} - ${b}`);
       await sleep(120);
     }
-    const payload = { v: 1, src: 'tipsport', host: location.hostname, at: new Date().toISOString(), m: out, miss };
+    // the user's own single tickets of the last 60 days (pages of 50 from 1, newest first); not signed in = no tickets
+    const tk = [];
+    try {
+      say(cz ? 'čtu tvoje tikety...' : 'čítam tvoje tikety...');
+      const old = Date.now() - 60 * 864e5, had = new Set();
+      for (let p = 1, more = true; more && p <= 12; p++) {
+        const r = await fetch(`/rest/betting/v3/tickets?page=${p}&prepared=false`);
+        if (!r.ok) break;
+        const L = (await r.json()).tickets || [];
+        let fresh = 0;
+        for (const t of L) {
+          const at = Date.parse(t.dateInserted), n = String(t.firstOpportunityMatchName || ''), id = at + '|' + n + '|' + ((t.oppNote && t.oppNote.message) || '');
+          if (!at || had.has(id)) continue;
+          had.add(id); fresh++;
+          if (at < old) { more = false; continue; }
+          if (t.opportunitiesCount !== 1 || !t.oppNote) continue;
+          tk.push({ t: at, n, mk: String(t.oppNote.title || ''), sel: String(t.oppNote.message || ''), o: +t.totalOdd, st: +((t.amountPaid || {}).amount), ret: +((t.amountWon || {}).amount) || 0, s: String(t.status || '') });
+        }
+        if (!fresh || L.length < 50) break;
+        await sleep(200);
+      }
+    } catch (e) { /* the odds are still handed over */ }
+    const payload = { v: 1, src: 'tipsport', host: location.hostname, at: new Date().toISOString(), m: out, miss, tk };
     say((cz ? `hotovo: ${out.length} zápasů, posílám do aplikace...` : `hotovo: ${out.length} zápasov, posielam do aplikácie...`));
     // hand over by postMessage (the app may still be loading, so repeat until it confirms); the URL is the fallback
     let acked = false;
@@ -104,6 +127,7 @@
     }
     if (acked) { say(cz ? `${out.length} zápasů je v aplikaci. Teď otevři HLTV a klikni na stejnou záložku.` : `${out.length} zápasov je v aplikácii. Teraz otvor HLTV a klikni na rovnakú záložku.`); setTimeout(() => box.remove(), 6000); return; }
     out.forEach(m => { delete m.raw; });
+    delete payload.tk;                                          // tickets never go into the address
     const url = APP + '/#tip=' + b64(JSON.stringify(payload));
     if (PV.w && !PV.w.closed) { PV.w.location.href = url; setTimeout(() => box.remove(), 4000); }
     else location.href = url;

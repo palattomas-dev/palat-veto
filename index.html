@@ -6200,7 +6200,9 @@ function anaReceiveTip(p) {
   anaPut(ANA_HLTV_KEY, keep);
   anaPut(ANA_SEL_KEY, clean.filter(x => anaUpcoming(x) && !x.bet).map(x => x.id));
   anaRefreshStored(clean, String(p.at || ''));
-  tipDbSave(p).then(() => anaRawInfo()).catch(e => console.error('tipDbSave', e));
+  try { anaBetStore(p.tk); } catch (e) { console.error('anaBetStore', e); }
+  const raw = { ...p }; delete raw.tk;                         // tickets are not part of the stored odds
+  tipDbSave(raw).then(() => anaRawInfo()).catch(e => console.error('tipDbSave', e));
   anaRender();
   const nb = clean.filter(x => x.bet).length;
   anaMsg(anaEn() ? `Loaded ${clean.length} CS2 matches from Tipsport${nb ? `, ${nb} of them already bet on` : ''}. Next: open the HLTV match list and click the same bookmark.`
@@ -6350,7 +6352,7 @@ window.addEventListener('message', (ev) => {
   if (_anaMsgSeen === key) return;
   _anaMsgSeen = key;
   showTab('scanner');
-  if (isH) anaReceiveHltv(p); else anaReceiveTip(p);
+  if (isH) anaReceiveHltv(p); else { anaReceiveTip(p); if (Array.isArray(p.tk) && p.tk.length) anaBetClose().catch(e => console.warn('anaBetClose', e)); }
 });
 // another app tab has loaded new data: show it here too
 window.addEventListener('storage', (ev) => {
@@ -6889,26 +6891,37 @@ function anaCloseList() {
     return isFinite(s) && now > s + 2.5 * 3600e3 && (t.ctry || 0) < 4 && !(t.cat && now - Date.parse(t.cat) < 12 * 3600e3);
   });
 }
+// price history of one finished match from up to 6 books, free of quota; kept until the page is closed, so a match with
+// both an analysis and a ticket is downloaded once. stop = offline, rate limit or quota used up: try again next time
+const _anaHist = {}; let _anaHistAt = 0;
+async function anaHistBooks(fx) {
+  if (_anaHist[fx]) return { books: _anaHist[fx], stop: false };
+  const books = {};
+  for (const g of ANA_CLOSE_GROUPS) {
+    localStorage.setItem(ANA_CLOSE_LOCK, String(Date.now()));
+    if (Date.now() - _anaHistAt < 5300) await anaSleep(5300);
+    _anaHistAt = Date.now();
+    let r = null, d = null;
+    try { r = await fetch(`/odds/history/${encodeURIComponent(fx)}?b=${g}`, { headers: { 'X-Palat-Veto': '1' } }); if (r.ok) d = await r.json(); } catch (x) { return { books, stop: true }; }
+    if (r.status === 404 || r.status === 400) continue;
+    if (r.status === 403) return { books, stop: false };        // not settled there yet: this match waits, the others go on
+    if (!d) return { books, stop: true };
+    Object.assign(books, d.bookmakers || {});
+  }
+  _anaHist[fx] = books;
+  return { books, stop: false };
+}
 async function anaCloseAuto() {
   const L = anaCloseList();
   if (!L.length) return 0;
   const lock = +localStorage.getItem(ANA_CLOSE_LOCK) || 0;
   if (Date.now() - lock < 60e3) return 0;                      // another tab is doing it
   const box = () => document.getElementById('ana-close-msg'), en = anaEn();
-  let ok = 0, first = true;
+  let ok = 0;
   for (let i = 0; i < L.length; i++) {
-    const e = L[i], books = {}; let miss = 0, stop = false;
+    const e = L[i];
     if (box()) box().textContent = (en ? 'Loading closing prices: ' : 'Načítám závěrečné ceny: ') + `${i + 1}/${L.length}`;
-    for (const g of ANA_CLOSE_GROUPS) {
-      localStorage.setItem(ANA_CLOSE_LOCK, String(Date.now()));
-      if (!first) await anaSleep(5300);
-      first = false;
-      let r = null, d = null;
-      try { r = await fetch(`/odds/history/${encodeURIComponent(e.sharpMarket.fixtureId)}?b=${g}`, { headers: { 'X-Palat-Veto': '1' } }); if (r.ok) d = await r.json(); } catch (x) { stop = true; break; }
-      if (r.status === 404) { miss++; continue; }
-      if (!d) { if (r.status !== 400) { stop = true; break; } miss++; continue; }
-      Object.assign(books, d.bookmakers || {});
-    }
+    const { books, stop } = await anaHistBooks(e.sharpMarket.fixtureId);
     if (stop) break;                                            // offline, rate limit or quota used up: next time
     const h = loadHistoryArr(), x = h.find(q => q.id === e.id), t = x && x.tipsport && x.tipsport.trk;
     if (!t || t.close) continue;
@@ -6952,6 +6965,134 @@ function anaTrkTable(th, td, tbl, small) {
   }).join(''));
 }
 
+// ── CLV of the user's own tickets (27.12.2026) ──
+// The Tipsport bookmark reads the list of the user's single tickets. A ticket is joined to an OddsPapi match (from the
+// history entries and from the match lists of the scans) and gets the fair price at the time of the bet and at the start,
+// both from the free price history. Everything stays in this browser.
+// ticket: { t: placed, a, b, mk, sel, o: odds, st: stake, ret: paid back, s: status, key, fx, fl: teams swapped, p0, p1, start, pin, n, tr }
+const ANA_BET_KEY = 'vp_ana_bets', ANA_FX_KEY = 'vp_ana_fx';
+function anaFxKeep(F) {
+  const old = Date.now() - 35 * 864e5, M = {};
+  anaGet(ANA_FX_KEY, []).forEach(x => { if (x[3] > old) M[x[0]] = x; });
+  (F || []).forEach(f => { const s = Date.parse(f.start); if (f.id && f.t1 && f.t2 && s > old) M[f.id] = [f.id, f.t1, f.t2, s]; });
+  anaPut(ANA_FX_KEY, Object.values(M));
+}
+function anaBetSide(sel, a, b) {
+  const n = sharpNorm(sel), A = sharpNorm(a) === n, B = sharpNorm(b) === n;
+  if (A !== B) return A ? 'a' : 'b';
+  const x = sharpSame(sel, a), y = sharpSame(sel, b);
+  return x !== y ? (x ? 'a' : 'b') : null;
+}
+function anaBetKey(t) {
+  const mk = t.mk.trim(), sel = t.sel.trim(); let m;
+  if (/^(víťaz|vítěz) zápasu$/i.test(mk)) { const s = anaBetSide(sel, t.a, t.b); return s ? 'w:' + s : null; }
+  if ((m = mk.match(/^(?:víťaz|vítěz) (\d)\. mapy$/i))) { const s = anaBetSide(sel, t.a, t.b); return s ? `m${m[1]}:${s}` : null; }
+  if (/^(presný výsledok|přesný výsledek) na mapy$/i.test(mk)) return /^\d:\d$/.test(sel) ? 'cs:' + sel : null;
+  const line = (sel.match(/\d+([.,]\d+)?/) || [''])[0].replace(',', '.'), ou = /viac|více|over/i.test(sel) ? 'o' : /menej|méně|under/i.test(sel) ? 'u' : null;
+  if (!line || !ou) return null;
+  if (/^počet m[áa]p v zápas[eu]$/i.test(mk)) return `tot:${line}:${ou}`;
+  if ((m = mk.match(/^počet vyhran[ýy]ch m[áa]p (.+)$/i))) { const s = anaBetSide(m[1], t.a, t.b); return s ? `tm:${s}:${line}:${ou}` : null; }
+  return null;
+}
+const anaBetId = (t) => `${t.t}|${t.a}|${t.b}|${t.sel}`;
+function anaBetStore(tk) {
+  if (!Array.isArray(tk) || !tk.length) return 0;
+  const L = anaGet(ANA_BET_KEY, []), M = {}; L.forEach(t => { M[anaBetId(t)] = t; });
+  let n = 0;
+  for (const x of tk.slice(0, 700)) {
+    const i = String(x && x.n || '').indexOf(' - '), o = +(x && x.o), st = +(x && x.st);
+    if (i < 1 || !(+x.t > 0) || !(o > 1) || !(st > 0)) continue;
+    const t = { t: +x.t, a: x.n.slice(0, i).trim().slice(0, 60), b: x.n.slice(i + 3).trim().slice(0, 60), mk: String(x.mk || '').slice(0, 80), sel: String(x.sel || '').slice(0, 60), o, st };
+    const id = anaBetId(t), old = M[id];
+    if (!old) { t.key = anaBetKey(t); M[id] = t; n++; }
+    M[id].ret = +x.ret || 0; M[id].s = String(x.s || '').slice(0, 12);
+  }
+  anaPut(ANA_BET_KEY, Object.values(M).sort((p, q) => q.t - p.t).slice(0, 1500));
+  return n;
+}
+// finished matches with a ticket still without prices; a match without any history is tried 4 times, at most twice a day
+function anaBetTodo(L) {
+  const now = Date.now(), G = {}, C = anaGet(ANA_FX_KEY, []).slice(), H = loadHistoryArr();
+  H.forEach(e => { const q = e && e.sharpMarket, tp = e && e.tipsport; if (q && q.fixtureId && tp) { const f = !!q.flip !== !!tp.flip, s = anaCloseStart(e); if (isFinite(s)) C.push([q.fixtureId, f ? tp.b : tp.a, f ? tp.a : tp.b, s]); } });
+  for (const t of L) {
+    if (!t.key || t.p0 != null || t.p1 != null || t.live) continue;
+    if (!t.fx) {
+      let best = null;
+      for (const c of C) {
+        const d = c[3] - t.t;
+        if (d < -15 * 60e3 || d > 8 * 864e5 || (best && c[3] >= best.s)) continue;
+        const f0 = sharpSame(c[1], t.a) && sharpSame(c[2], t.b), f1 = sharpSame(c[1], t.b) && sharpSame(c[2], t.a);
+        if (f0 || f1) best = { id: c[0], s: c[3], fl: !f0 };
+      }
+      if (!best) continue;
+      t.fx = best.id; t.fl = best.fl ? 1 : 0; t.start = best.s;
+    }
+    if (t.t > t.start) { t.live = 1; continue; }                 // placed after the start: a prematch price says nothing
+    if (now < t.start + 2.5 * 3600e3 || (t.tr || 0) >= 4 || (t.at && now - t.at < 12 * 3600e3)) continue;
+    (G[t.fx] = G[t.fx] || []).push(anaBetId(t));
+  }
+  return G;
+}
+function anaBetPrices(t, books) {
+  const at = (when) => {
+    const M = anaCloseMarkets(books, when), X = {};
+    [['w', 'winner'], ['m1', 'map1'], ['m2', 'map2'], ['m3', 'map3'], ['o', 'maps25']].forEach(([k, m]) => { const q = anaMix(M[m], !!t.fl, k === 'o'); if (q) X[k] = q.p; });
+    const p = anaCloseP(t.key, X, true);
+    return { p: p > 0 ? Math.round(p * 1e4) / 1e4 : null, w: M.winner };
+  };
+  return [at(t.t), at(t.start)];
+}
+let _anaBetBusy = false;
+async function anaBetClose() {
+  if (_anaBetBusy) return 0;
+  if (Date.now() - (+localStorage.getItem(ANA_CLOSE_LOCK) || 0) < 60e3) return 0;
+  const L0 = anaGet(ANA_BET_KEY, []);
+  if (!L0.length) return 0;
+  const G = anaBetTodo(L0), ids = Object.keys(G), en = anaEn(), box = () => document.getElementById('ana-bet-msg');
+  anaPut(ANA_BET_KEY, L0);
+  if (!ids.length) return 0;
+  _anaBetBusy = true;
+  let ok = 0;
+  try {
+    for (let i = 0; i < ids.length; i++) {
+      if (box()) box().textContent = (en ? 'Loading market prices for tickets: ' : 'Načítám ceny trhu k tiketům: ') + `${i + 1}/${ids.length}`;
+      const { books, stop } = await anaHistBooks(ids[i]);
+      if (stop) break;
+      const L = anaGet(ANA_BET_KEY, []), S = new Set(G[ids[i]]);  // read again: another tab may have added tickets
+      L.filter(t => S.has(anaBetId(t))).forEach(t => {
+        const [p0, p1] = anaBetPrices(t, books);
+        if (p0.p == null && p1.p == null) { t.tr = (t.tr || 0) + 1; t.at = Date.now(); return; }
+        t.p0 = p0.p; t.p1 = p1.p; t.pin = p1.w && p1.w.sharp.pinnacle ? 1 : 0; t.n = p1.w ? p1.w.n : 0; ok++;
+      });
+      if (!anaPut(ANA_BET_KEY, L)) break;
+    }
+  } finally { _anaBetBusy = false; localStorage.removeItem(ANA_CLOSE_LOCK); if (box()) box().textContent = ''; }
+  if (ok && !_anaBusy) anaRender();
+  return ok;
+}
+const anaBetGroup = (k) => !k ? null : k[0] === 'w' ? 'w' : /^m\d/.test(k) ? 'm' : k.split(':')[0];
+function anaBetHtml(th, td, tbl, small) {
+  const en = anaEn(), E = _riEsc, L = anaGet(ANA_BET_KEY, []);
+  if (!L.length) return '';
+  const P = L.filter(t => t.p0 != null || t.p1 != null), won = (t) => t.s === 'WON' ? 1 : t.s === 'LOST' ? 0 : null;
+  const avg = (A) => A.length ? A.reduce((x, y) => x + y, 0) / A.length : null, tx = (v) => v == null ? '-' : anaEvTxt(v);
+  const line = (name, A) => {
+    const D = A.filter(t => won(t) != null), ev = A.filter(t => t.p0 != null).map(t => t.o * t.p0 - 1), cl = A.filter(t => t.p1 != null).map(t => t.o * t.p1 - 1);
+    return `<tr>${td(name)}${td(String(A.length))}${td(tx(avg(ev)))}${td(`<b>${tx(avg(cl))}</b>`)}${td(cl.length ? `${cl.filter(x => x > 0).length} ${small('/ ' + cl.length)}` : '-')}${td(tx(avg(D.map(t => won(t) ? t.o - 1 : -1))))}</tr>`;
+  };
+  const N = en ? { w: 'Match winner', m: 'Map winner', cs: 'Exact score', tm: 'Maps won by a team', tot: 'Number of maps' } : { w: 'Vítěz zápasu', m: 'Vítěz mapy', cs: 'Přesný výsledek', tm: 'Mapy týmu', tot: 'Počet map' };
+  const g = Object.keys(N).map(k => [N[k], P.filter(t => anaBetGroup(t.key) === k)]).filter(x => x[1].length);
+  const D = L.filter(t => won(t) != null), st = D.reduce((x, t) => x + t.st, 0), rt = D.reduce((x, t) => x + (t.ret || 0), 0);
+  const eur = (x) => x.toFixed(2).replace('.', en ? '.' : ',') + ' €';
+  return `<details open style="margin-top:20px"><summary class="v3-sec-title" style="cursor:pointer">${en ? 'My tickets' : 'Moje tikety'}</summary>`
+    + (P.length ? tbl(`<tr>${th(en ? 'Tickets with a market price' : 'Tikety s cenou trhu')}${th(en ? 'Tickets' : 'Tiketů')}${th(en ? 'EV at the bet' : 'EV při sázce')}${th('CLV')}${th(en ? 'Beat the close' : 'CLV nad 0')}${th('ROI')}</tr>` + line(`<b>${en ? 'All' : 'Vše'}</b>`, P) + g.map(x => line(x[0], x[1])).join('')) : '')
+    + `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin:6px 0 0;line-height:1.7">${en
+      ? `Single tickets read by the Tipsport bookmark: ${L.length}, settled stake ${eur(st)}, result ${eur(rt - st)}. ${L.length - P.length} without a market price (another game, a match outside the scans, or not finished yet).<br>EV = your odds against the market when you bet, CLV = against the closing price. ROI here is with a flat stake of 1. The tickets stay in this browser. Data analysis, not betting advice.`
+      : `Sólo tikety načtené záložkou z Tipsportu: ${L.length}, vyhodnocený vklad ${eur(st)}, výsledek ${eur(rt - st)}. Bez ceny trhu: ${L.length - P.length} (jiná hra, zápas mimo skeny nebo ještě neskončil).<br>EV = tvůj kurz proti trhu v čase sázky, CLV = proti závěrečné ceně. ROI je tady při vkladu 1. Tikety zůstávají jen v tomto prohlížeči. Analýza dat, ne doporučení k sázce.`} <span id="ana-bet-msg" style="color:var(--text)"></span></div>`
+    + (P.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--accent,#3d6fff)">${en ? 'last 60 tickets' : 'posledních 60 tiketů'}</summary>` + tbl(`<tr>${th(en ? 'Match' : 'Zápas')}${th(en ? 'Selection' : 'Výběr')}${th(en ? 'Odds' : 'Kurz')}${th(en ? 'EV at the bet' : 'EV při sázce')}${th('CLV')}</tr>` + P.slice().sort((x, y) => y.t - x.t).slice(0, 60).map(t => { const w = won(t), c = t.p1 != null ? t.o * t.p1 - 1 : null;
+      return `<tr>${td(`${E(t.a)} - ${E(t.b)}<br>${small(new Date(t.t).toLocaleDateString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric' }))}`)}${td(`${w == null ? '' : `<span style="color:${w ? 'var(--green)' : 'var(--red)'}">${w ? '✓' : '✗'}</span> `}${E(anaTrkName(t.key, t))}`)}${td(t.o.toFixed(2))}${td(tx(t.p0 != null ? t.o * t.p0 - 1 : null))}${td(c == null ? '-' : `<span style="color:${c > 0 ? 'var(--green)' : 'var(--text2)'}">${anaEvTxt(c)}</span>`)}</tr>`; }).join('')) + '</details>' : '') + '</details>';
+}
+
 // ── the batch ──
 async function anaRun() {
   if (_anaBusy) return;
@@ -6982,7 +7123,7 @@ async function anaRun() {
       const ts = list.map(m => Date.parse(m.t)).filter(isFinite).sort((a, b) => a - b);
       const iso = (t) => new Date(t).toISOString().slice(0, 10);
       const fx = await oddsGet(`/odds/fixtures?from=${iso((ts[0] || Date.now()) - 864e5)}&to=${iso((ts[ts.length - 1] || Date.now()) + 864e5)}`);
-      if (fx.error) log.push('OddsPapi: ' + fx.error); else F = fx.fixtures || [];
+      if (fx.error) log.push('OddsPapi: ' + fx.error); else { F = fx.fixtures || []; anaFxKeep(F); }
     } catch (e) { log.push('OddsPapi: ' + e.message); }
     for (let i = 0; i < list.length; i++) {
       const m = list[i];
@@ -7028,12 +7169,12 @@ async function anaRun() {
     _anaBusy = false;
     anaRender();
     try { scanQuota(); } catch (e) {}
-    anaCloseAuto().catch(e => console.warn('anaCloseAuto', e));
+    anaCloseAuto().then(() => anaBetClose()).catch(e => console.warn('anaCloseAuto', e));
   }
 }
 // closing prices of finished matches, a few seconds after the app opens (any tab of the app)
 window.addEventListener('load', () => { try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {} });
-window.addEventListener('load', () => setTimeout(() => { anaTrkFill().catch(() => 0).then(() => anaCloseAuto()).catch(e => console.warn('anaCloseAuto', e)); }, 4000));
+window.addEventListener('load', () => setTimeout(() => { anaTrkFill().catch(() => 0).then(() => anaCloseAuto()).then(() => anaBetClose()).catch(e => console.warn('anaCloseAuto', e)); }, 4000));
 
 // ── rendering ──
 const anaPct = (p) => p == null || !isFinite(p) ? '-' : (p * 100).toFixed(1) + ' %';
@@ -7130,7 +7271,7 @@ function anaRender() {
   h += card(1, 'Tipsport', !T ? (en ? 'Open tipsport.sk and click the bookmark.' : 'Otevři tipsport.sk a klikni na záložku.')
     : !upc.length ? (en ? `Loaded ${dt(T.at)}, all matches have started. Click the bookmark on Tipsport again.` : `Načteno ${dt(T.at)}, všechny zápasy už začaly. Klikni na Tipsportu na záložku znovu.`)
     : (ageH < 3 ? '✓ ' : '⚠ ') + (en ? `${upc.length} matches, loaded ${dt(T.at)}` : `zápasů: ${upc.length}, načteno ${dt(T.at)}`) + (ageH < 3 ? '' : (en ? '. The odds are old, load again.' : '. Kurzy jsou staré, načti je znovu.')),
-    tipOk, `<div>${bm} ${small(en ? 'bookmark for both sites' : 'záložka pro oba weby')}</div>`);
+    tipOk, `<div>${bm} ${small(en ? 'bookmark for both sites; on Tipsport it also reads your tickets, they stay in this browser' : 'záložka pro oba weby; na Tipsportu přečte i tvoje tikety, zůstanou jen v tomto prohlížeči')}</div>`);
   const hOk = upc.length && nH === upc.length;
   h += card(2, 'HLTV', !upc.length ? (en ? 'After Tipsport: open the HLTV match list and click the same bookmark.' : 'Po Tipsportu: otevři seznam zápasů na HLTV a klikni na stejnou záložku.')
     : (nH ? '✓ ' : '') + (en ? `data for ${nH} of ${upc.length} matches` : `data pro ${nH} z ${upc.length} zápasů`) + (nH < upc.length ? (en ? '. Open the match list and click the bookmark; bo3.gg is used where HLTV is missing.' : '. Otevři seznam zápasů a klikni na záložku; kde HLTV chybí, použije se bo3.gg.') : ''),
@@ -7223,6 +7364,7 @@ function anaRender() {
       <br>${en ? 'CLV = Tipsport odds at the scan against the closing market price. It is filled in by itself after the match when the app is opened, without using the quota.' : 'CLV = kurz Tipsportu při skenu proti závěrečné ceně trhu. Doplní se samo po zápase, jakmile aplikaci otevřeš, a nestojí kvótu.'} <span id="ana-close-msg" style="color:var(--text)"></span></div>
       <details style="margin-top:8px"><summary style="cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--accent,#3d6fff)">${en ? 'match by match' : 'po jednotlivých zápasech'}</summary>${anaTrkTable(th, td, tbl, small)}</details></details>`;
   }
+  h += anaBetHtml(th, td, tbl, small);
   const cst = anaScoreStats();
   h += `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin-top:18px;line-height:1.8">${en ? 'Data for backtests' : 'Data pro backtesty'}: ${cst.n ? (en
     ? `exact-score odds in history: ${cst.n} BO3, with a result ${cst.done} of ${ANA_CS_GOAL} needed for the test.`
