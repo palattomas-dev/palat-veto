@@ -25,7 +25,7 @@
       walk(sp);
       if (found) sportId = found;
     } catch (e) { /* keep the default id */ }
-    const readList = async () => {
+    const readList = async (sportId) => {
     const now = Date.now();
     const body = { results: false, highlightAnyTime: false, limit: 200, order: 'DATESTART', dateFrom: now - 2 * 3600e3, dateTo: now + 7 * 864e5,
       type: 'SPORT', id: sportId, matchViewFilters: [], withLive: false };
@@ -40,7 +40,7 @@
     walk(oj);
     return list;
     };
-    const list = await readList();
+    const list = await readList(sportId);
     // no CS2 match on offer: the tickets are still read and handed over
     const readMatches = async (list, quiet) => {
     const out = [], miss = [];
@@ -96,7 +96,7 @@
         }
       }
       if (m.w) out.push(m); else miss.push(`${a} - ${b}`);
-      await sleep(120);
+      if (!quiet) await sleep(120);                            // a hidden tab gets its timers once a minute, so the hourly round goes one by one without them
     }
     return { out, miss };
     };
@@ -133,13 +133,24 @@
       for (let k = 0; k < 50 && !acked && !PV.w.closed; k++) { try { PV.w.postMessage({ type: 'palat-veto-tip', payload }, APP); } catch (e) { /* not loaded yet */ } await sleep(300); }
       window.removeEventListener('message', onMsg);
     }
-    // hourly watch (switched on in the app): while this tab stays open, the odds of matches starting within 48 h are read
+    // hourly watch (switched on in the app): while this tab stays open, the odds of all esports matches starting within 48 h are read
     // once an hour and handed to the app; when the app is closed, they wait in this browser for the next click
     if (window.__pvWatch) window.__pvWatch();
     if (acked && watch) {
       const EVERY = PV.every || 3600e3, BUF = 'vp_watch_buf', hm = (t) => new Date(t).toLocaleTimeString(cz ? 'cs-CZ' : 'sk-SK', { hour: '2-digit', minute: '2-digit' });
       const load = () => { try { return JSON.parse(localStorage.getItem(BUF) || '[]'); } catch (e) { return []; } };
       const save = (b) => { try { if (b.length) localStorage.setItem(BUF, JSON.stringify(b.slice(-200))); else localStorage.removeItem(BUF); } catch (e) { /* full */ } };
+      // every esport on offer that OddsPapi knows too: [its sport id there, name at Tipsport]
+      const GAMES = [[16, /^dota/i], [17, /^counter[- ]?strike/i], [18, /^(league of legends|lol\b)/i], [56, /^call of duty/i], [57, /^overwatch/i], [58, /^(tom clancy.*)?rainbow (six|6)/i], [59, /^rocket league/i],
+        [60, /^star ?craft/i], [61, /^valorant/i], [62, /^arena of valor/i], [65, /^honor of kings/i], [63, /^king of glory/i], [83, /^mobile legends/i]];
+      const readGames = async () => {
+        const sp = await fetch('/rest/offer/v6/sports?fromResults=false&withLive=false').then(r => r.json()), found = {};
+        const walk = (o) => { if (!o || typeof o !== 'object') return; if (Array.isArray(o)) { o.forEach(walk); return; }
+          if (o.type === 'SPORT') { const g = GAMES.find(x => x[1].test(String(o.title || '').trim())); if (g && !found[o.id]) found[o.id] = g[0]; }
+          for (const k in o) walk(o[k]); };
+        walk(sp);
+        return Object.entries(found);
+      };
       let last = Date.now(), busy = false, on = true, timer = 0;
       const stop = (txt) => { on = false; clearInterval(timer); window.__pvWatch = null; if (txt) { say(txt); setTimeout(() => box.remove(), 6000); } else box.remove(); };
       window.__pvWatch = () => stop('');
@@ -152,31 +163,41 @@
       const hand = async () => {
         const buf = load();
         if (!buf.length || !PV.w || PV.w.closed) return !buf.length;
-        let got = null;
-        const on1 = (ev) => { if (ev.origin === APP && ev.data && ev.data.type === 'palat-veto-watch-ack') got = ev.data; };
+        let got = null, ring; const heard = new Promise(r => { ring = r; });
+        const on1 = (ev) => { if (ev.origin === APP && ev.data && ev.data.type === 'palat-veto-watch-ack') { got = ev.data; ring(); } };
         window.addEventListener('message', on1);
-        for (let k = 0; k < 10 && !got && !PV.w.closed; k++) { try { PV.w.postMessage({ type: 'palat-veto-watch', payload: { src: 'tipsport', s: buf } }, APP); } catch (e) { /* closed */ } await sleep(400); }
+        for (let k = 0; k < 10 && !got && !PV.w.closed; k++) { try { PV.w.postMessage({ type: 'palat-veto-watch', payload: { src: 'tipsport', s: buf } }, APP); } catch (e) { /* closed */ } await Promise.race([sleep(400), heard]); }
         window.removeEventListener('message', on1);
         if (got) { const have = new Set(buf.map(x => x.at)); save(load().filter(x => !have.has(x.at))); if (got.watch === false) stop(cz ? 'sledování je v aplikaci vypnuté.' : 'sledovanie je v aplikácii vypnuté.'); }
         return !!got;
       };
       const near = (L) => L.filter(x => { const t = Date.parse(x.dateClosed) || +x.dateClosed; return !(t < Date.now()) && !(t > Date.now() + 48 * 3600e3); });
-      const keep = (o) => { save(load().concat([{ at: new Date().toISOString(), m: o.map(({ id, a, b, t, bo, w, m1, m2, m3, tot }) => ({ id, a, b, t, bo, w, m1, m2, m3, tot })) }])); };
-      const tick = async () => {
-        if (busy || !on || Date.now() - last < EVERY) return;
+      const round = async () => {
+        const at = new Date().toISOString(), all = [];
+        let bad = 0;
+        for (const [id, g] of await readGames()) {
+          try {
+            const r = await readMatches(near(await readList(+id)), true);
+            r.out.filter(m => m.bo !== 2).forEach(({ id, a, b, t, bo, w, m1, m2, m3, tot }) => all.push({ g, id, a, b, t, bo, w, m1, m2, m3, tot }));   // best of 2 can end in a draw
+          } catch (e) { bad++; }
+        }
+        if (on && all.length) save(load().concat([{ at, m: all }]));
+        return { n: all.length, bad };
+      };
+      const tick = async (first) => {
+        if (busy || !on || (!first && Date.now() - last < EVERY)) return;
         busy = true; last = Date.now();
         let extra = '';
         try {
-          const r = await readMatches(near(await readList()), true);
-          if (on) keep(r.out);
-          if (on && !(await hand()) && on) extra = cz ? 'Aplikace je zavřená, kurzy počkají tady do dalšího kliknutí na záložku. ' : 'Aplikácia je zatvorená, kurzy počkajú tu do ďalšieho kliknutia na záložku. ';
+          const r = await round();
+          extra = (cz ? `Zápasů v esportech: ${r.n}. ` : `Zápasov v esportoch: ${r.n}. `) + (r.bad ? (cz ? 'Část her se nenačetla. ' : 'Časť hier sa nenačítala. ') : '');
+          if (on && !(await hand()) && on) extra += cz ? 'Aplikace je zavřená, kurzy počkají tady do dalšího kliknutí na záložku. ' : 'Aplikácia je zatvorená, kurzy počkajú tu do ďalšieho kliknutia na záložku. ';
         } catch (e) { extra = cz ? 'Poslední čtení se nepovedlo. ' : 'Posledné čítanie sa nepodarilo. '; }
         busy = false;
         if (on) show(extra);
       };
-      keep(out.filter(m => { const t = Date.parse(m.t) || +m.t; return t > Date.now() && t < Date.now() + 48 * 3600e3; }));
-      await hand();
-      if (on) { show(); timer = setInterval(tick, Math.min(60e3, EVERY)); }   // the clock is checked every minute, so a slowed-down background tab keeps the hour
+      show(); timer = setInterval(tick, Math.min(60e3, EVERY));   // the clock is checked every minute, so a slowed-down background tab keeps the hour
+      await tick(true);
       return;
     }
     if (acked && !list.length) { say(cz ? `v nabídce teď není žádný zápas Counter Strike, předány jen tikety: ${tk.length}.` : `v ponuke teraz nie je žiadny zápas Counter Strike, odovzdané len tikety: ${tk.length}.`); setTimeout(() => box.remove(), 6000); return; }

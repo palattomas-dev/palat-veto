@@ -88,6 +88,8 @@ async function feed(off, ctx) {
 // compact summary (vig-free probabilities), never the key.
 const OP_BASE = 'https://api.oddspapi.io/v4';
 const OP_SPORT_CS2 = 17;
+// esports whose match list can be asked for (?sport=), CS2 is the default
+const OP_ESPORTS = [16, 17, 18, 56, 57, 58, 59, 60, 61, 62, 63, 65, 83];
 // Quota guard (quota is shared with the Dota tool): /odds/ answers only the app itself (same-origin request with the
 // X-Palat-Veto header) and refuses paid calls once OP_FLOOR or fewer calls are left this month.
 const OP_FLOOR = 10;
@@ -202,7 +204,9 @@ async function handleOdds(request, url, env, ctx) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return json({ error: 'bad dates' }, 400);
     const days = (Date.parse(to) - Date.parse(from)) / 864e5;
     if (!(days >= 0 && days <= 14)) return json({ error: 'bad date range' }, 400);
-    const r = await opFetch(key, `fixtures?sportId=${OP_SPORT_CS2}&from=${from}&to=${to}`, env, ctx, 1800);
+    const sport = url.searchParams.has('sport') ? +url.searchParams.get('sport') : OP_SPORT_CS2;
+    if (!OP_ESPORTS.includes(sport)) return json({ error: 'bad sport' }, 400);
+    const r = await opFetch(key, `fixtures?sportId=${sport}&from=${from}&to=${to}`, env, ctx, 1800);
     if (!r.ok) return json({ error: r.error }, r.status);
     const list = (Array.isArray(r.data) ? r.data : []).map(f => ({ id: f.fixtureId, start: f.startTime, status: f.statusName,
       hasOdds: f.hasOdds, pinnacle: !!(f.externalProviders && f.externalProviders.pinnacleId), t1: f.participant1Name, t2: f.participant2Name, tour: f.tournamentName }));
