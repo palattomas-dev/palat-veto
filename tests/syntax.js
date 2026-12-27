@@ -1,0 +1,1 @@
+const s=require('fs').readFileSync('index.html','utf8');let n=0,k=0;for(const m of s.matchAll(/<script(?![^>]*src)([^>]*)>([\s\S]*?)<\/script>/g)){if(/json/.test(m[1]))continue;n++;try{new Function(m[2]);k++}catch(e){console.log(e.message)}}console.log(k+'/'+n);
