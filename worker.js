@@ -105,12 +105,33 @@ async function opAccount(key) {
   return { ok: true, limit: sub.request_limit ?? null, used: sub.request_count ?? null };
 }
 
+// /account allows only about one request per few seconds, so its answer is remembered: paid calls use a state up to
+// 5 minutes old (own calls are added to it) and, when /account is refused, one up to an hour old.
+const OP_ACC_KEY = 'https://oddspapi.cache/__account';
+async function opAccSave(a) {
+  const v = { limit: a.limit, used: a.used, at: a.at };
+  await caches.default.put(new Request(OP_ACC_KEY), new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' } }));
+}
+async function opAccountState(key, maxAgeMs) {
+  const hit = await caches.default.match(new Request(OP_ACC_KEY));
+  const old = hit ? await hit.json() : null;
+  if (old && Date.now() - old.at < maxAgeMs) return { ok: true, ...old };
+  let a = null;
+  for (let k = 0; k < 3; k++) {
+    a = await opAccount(key);
+    if (a.ok || a.status !== 429 || old) break;
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  if (a.ok) { a.at = Date.now(); await opAccSave(a); return a; }
+  return old ? { ok: true, ...old } : a;
+}
+
 async function opFetch(key, path, env, ctx, ttl) {
   const cache = caches.default;
   const cacheKey = new Request('https://oddspapi.cache/' + path);
   const hit = await cache.match(cacheKey);
   if (hit) return { ok: true, data: await hit.json(), cached: true };
-  const acc = await opAccount(key);          // free call; without a known state nothing paid is sent
+  const acc = await opAccountState(key, 300e3);   // free call; without a known state nothing paid is sent
   if (!acc.ok) return { ok: false, status: acc.status, error: 'quota unknown' };
   if (acc.limit != null && acc.used != null && acc.limit - acc.used <= OP_FLOOR) return { ok: false, status: 429, error: 'quota floor' };
   const sep = path.includes('?') ? '&' : '?';
@@ -120,6 +141,7 @@ async function opFetch(key, path, env, ctx, ttl) {
   } catch (e) {
     return { ok: false, status: 502, error: 'upstream unreachable' };
   }
+  if (acc.used != null) await opAccSave({ ...acc, used: acc.used + 1 });
   const text = await up.text();
   if (!up.ok) return { ok: false, status: up.status, error: 'upstream ' + up.status };
   const res = new Response(text, { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${ttl}` } });
@@ -170,7 +192,7 @@ async function handleOdds(request, url, env, ctx) {
   const p = url.pathname.slice(6);
   let m;
   if (p === 'account') {
-    const a = await opAccount(key);
+    const a = await opAccountState(key, 30e3);
     if (!a.ok) return json({ error: a.error }, a.status);
     return json({ limit: a.limit, used: a.used, floor: OP_FLOOR });
   }
