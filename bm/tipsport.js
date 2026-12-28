@@ -153,10 +153,12 @@
         return Object.entries(found);
       };
       let last = Date.now(), busy = false, on = true, timer = 0;
+      // CS2 best of 3: one more reading about 5 minutes before the start, when the veto is known (asked for by Tom, 28.12.2026)
+      const plan = {}, PRE = 6 * 60e3;
       const stop = (txt) => { on = false; clearInterval(timer); window.__pvWatch = null; if (txt) { say(txt); setTimeout(() => box.remove(), 6000); } else box.remove(); };
       window.__pvWatch = () => stop('');
       const show = (extra) => {
-        say((cz ? `sleduji kurzy jednou za hodinu, tuhle kartu nech otevřenou. Naposledy ${hm(last)}, další ${hm(last + EVERY)}. ` : `sledujem kurzy raz za hodinu, túto kartu nechaj otvorenú. Naposledy ${hm(last)}, ďalšie ${hm(last + EVERY)}. `) + (extra || ''));
+        say((cz ? `sleduji kurzy jednou za hodinu (BO3 v CS2 ještě 5 minut před začátkem), tuhle kartu nech otevřenou. Naposledy ${hm(last)}, další ${hm(last + EVERY)}. ` : `sledujem kurzy raz za hodinu (BO3 v CS2 ešte 5 minút pred začiatkom), túto kartu nechaj otvorenú. Naposledy ${hm(last)}, ďalšie ${hm(last + EVERY)}. `) + (extra || ''));
         const b = document.createElement('button'); b.textContent = cz ? 'vypnout' : 'vypnúť';
         b.style.cssText = 'margin-left:6px;background:none;border:1px solid #3d6fff;border-radius:5px;color:#e8ecf8;font:11px monospace;cursor:pointer';
         b.onclick = () => stop(cz ? 'sledování vypnuto.' : 'sledovanie vypnuté.'); box.appendChild(b);
@@ -182,11 +184,26 @@
             r.out.filter(m => m.bo !== 2).forEach(({ id, a, b, t, bo, w, m1, m2, m3, tot }) => all.push({ g, id, a, b, t, bo, w, m1, m2, m3, tot }));   // best of 2 can end in a draw
           } catch (e) { bad++; }
         }
+        all.forEach(m => { if (m.g === 17 && m.bo === 3) { const t = Date.parse(m.t); if (!plan[m.id] || plan[m.id].t !== t) plan[m.id] = { id: m.id, nameFull: m.a + ' - ' + m.b, t }; } });
         if (on && all.length) save(load().concat([{ at, m: all }]));
         return { n: all.length, bad };
       };
+      const before = async () => {
+        const now = Date.now(), due = Object.values(plan).filter(x => !x.done && x.t > now && x.t - now <= PRE);
+        for (const id in plan) if (plan[id].t < now - 3600e3) delete plan[id];
+        if (!due.length) return;
+        const at = new Date().toISOString(), r = await readMatches(due, true), got = [];
+        r.out.forEach(m => {
+          const x = plan[m.id], t = Date.parse(m.t); if (!x) return;
+          if (t - now > PRE + 60e3) { x.t = t; return; }        // put off meanwhile: read again before the new start
+          x.done = true;
+          got.push({ g: 17, pre: 1, id: m.id, a: m.a, b: m.b, t: m.t, bo: m.bo, w: m.w, m1: m.m1, m2: m.m2, m3: m.m3, tot: m.tot });
+        });
+        if (on && got.length) { save(load().concat([{ at, m: got }])); await hand(); }
+      };
       const tick = async (first) => {
-        if (busy || !on || (!first && Date.now() - last < EVERY)) return;
+        if (busy || !on) return;
+        if (!first && Date.now() - last < EVERY) { busy = true; try { await before(); } catch (e) { /* tried again in a minute */ } busy = false; return; }
         busy = true; last = Date.now();
         let extra = '';
         try {
@@ -197,7 +214,7 @@
         busy = false;
         if (on) show(extra);
       };
-      show(); timer = setInterval(tick, Math.min(60e3, EVERY));   // the clock is checked every minute, so a slowed-down background tab keeps the hour
+      show(); timer = setInterval(tick, Math.min(PV.check || 60e3, EVERY));   // the clock is checked every minute, so a slowed-down background tab keeps the hour
       await tick(true);
       return;
     }

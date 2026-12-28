@@ -7112,7 +7112,8 @@ function anaBetHtml(th, td, tbl, small) {
 
 // ── hourly watch of the Tipsport odds (27.12.2026) ──
 // The Tipsport tab reads the odds once an hour and hands them over; here they are stored and, after the match, compared with
-// the free Pinnacle history. DB vp-watch: obs { k: id|minute, id, at, a, b, t, bo, w, m1.. }, pin { id, S: [[minute, chance of A]] }
+// the free Pinnacle history. DB vp-watch: obs { k: id|minute, id, at, a, b, t, bo, w, m1.., pre: 1 = the reading 5 minutes before
+// a CS2 best of 3 }, pin { id, S: [[minute, chance of A]], V: Pinnacle chance of A on map 1 and 2 at that reading and at the start }
 const ANA_WATCH_KEY = 'vp_ana_watch';
 // OddsPapi sports; the winner market is sport * 10 + 1 with outcomes +0 and +1 (documented for 16, 17, 18 and 61)
 const ANA_GAMES = { 16: 'Dota 2', 17: 'CS2', 18: 'LoL', 56: 'Call of Duty', 57: 'Overwatch', 58: 'Rainbow Six', 59: 'Rocket League', 60: 'StarCraft', 61: 'Valorant', 62: 'Arena of Valor', 63: 'King of Glory', 65: 'Honor of Kings', 83: 'Mobile Legends' };
@@ -7141,6 +7142,7 @@ async function anaWatchStore(S) {
       const t = Date.parse(m && m.t), w = m && anaPair(m.w);
       if (!w || !m.a || !m.b || !isFinite(t) || at > t) continue;
       const id = String(m.id).slice(0, 20), r = { k: id + '|' + Math.floor(at / 6e4), id, at, a: String(m.a).slice(0, 60), b: String(m.b).slice(0, 60), t, bo: [1, 3, 5, 7].includes(+m.bo) ? +m.bo : 3, w, g: ANA_GAMES[m.g] ? +m.g : 17 };
+      if (m.pre) r.pre = 1;
       ['m1', 'm2', 'm3'].forEach(k => { const v = anaPair(m[k]); if (v) r[k] = v; });
       if (Array.isArray(m.tot)) r.tot = m.tot.filter(q => Array.isArray(q) && isFinite(+q[0]) && anaOdd(q[1]) && anaOdd(q[2])).slice(0, 6).map(q => [+q[0], anaOdd(q[1]), anaOdd(q[2])]);
       rows.push(r);
@@ -7207,7 +7209,13 @@ async function anaWatchPin() {
       const { books, stop } = await anaHistBooks(best.id, _anaHist[best.id] ? undefined : ANA_CLOSE_GROUPS.slice(0, 1));   // Pinnacle is in the first group
       if (stop) break;
       const S = anaWatchSeries(books.pinnacle, best.s, best.fl, o.g || 17), done = Object.keys(books).length > 0;
-      await anaWatchPut('pin', [{ id: o.id, fx: best.id, at: Date.now(), n: ((old && old.n) || 0) + 1, ...(S.length || done ? { S } : {}) }]);
+      const pre = obs.filter(x => x.id === o.id && x.pre && x.m1 && x.m2).sort((x, y) => y.at - x.at)[0];
+      let V = null;
+      if (pre && books.pinnacle) {
+        const at = (when) => { const m = anaCloseMarkets({ pinnacle: books.pinnacle }, when); return ['map1', 'map2'].map(k => m[k] ? Math.round((best.fl ? 1 - m[k].p1Median : m[k].p1Median) * 1e4) / 1e4 : null); };
+        const now = at(pre.at), end = at(best.s); if (now[0] && now[1]) V = [...now, ...end];
+      }
+      await anaWatchPut('pin', [{ id: o.id, fx: best.id, at: Date.now(), n: ((old && old.n) || 0) + 1, ...(S.length || done ? { S } : {}), ...(V ? { V } : {}) }]);
       if (S.length) ok++;
     }
   } finally { _anaWatchBusy = false; localStorage.removeItem(ANA_CLOSE_LOCK); }
@@ -7226,7 +7234,7 @@ function anaWatchStats(obs, pins) {
     for (let i = 1; i < L.length; i++) {
       const same = L[i].w[0] === L[i - 1].w[0] && L[i].w[1] === L[i - 1].w[1], d = Math.abs(anaNv(L[i].w) - anaNv(L[i - 1].w));
       if (!same) ch++; mx = Math.max(mx, d);
-      if (L[i].at - L[i - 1].at > 100 * 6e4) continue;             // a gap (computer asleep) is not an hourly step
+      if (L[i].at - L[i - 1].at > 100 * 6e4 || L[i].pre || L[i - 1].pre) continue;   // a gap (computer asleep) or the reading before the start is not an hourly step
       const h = (L[i].t - L[i].at) / 3600e3, q = bands.find(x => h >= x.b[0] && h < x.b[1]);
       if (q) [q, gm].forEach(z => { z.n++; if (!same) { z.ch++; z.d += d; } });
     }
@@ -7250,6 +7258,23 @@ function anaWatchStats(obs, pins) {
   }
   return { bands, ages, moves, games, rows: rows.sort((x, y) => y.o.at - x.o.at), last: obs.reduce((x, o) => Math.max(x, o.at), 0), times: new Set(obs.map(o => Math.floor(o.at / 6e4))).size, pins: Object.keys(P).length };
 }
+// map odds after the veto: the reading 5 minutes before a CS2 best of 3 against the last one at least 30 minutes before it
+function anaVetoStats(obs, pins) {
+  const P = {}, M = {}, o = { n: 0, cmp: 0, ch: 0, g0: 0, g1: 0, pn: 0, pg: 0, tg: 0, ev: [], evM: 0 };
+  pins.forEach(x => { if (x.V) P[x.id] = x.V; });
+  obs.forEach(x => { if (x.m1 && x.m2) (M[x.id] = M[x.id] || []).push(x); });
+  for (const id in M) {
+    const L = M[id].sort((x, y) => x.at - y.at), b = L.filter(x => x.pre).pop(); if (!b) continue;
+    const gap = (x) => Math.abs(anaNv(x.m1) - anaNv(x.m2)), a = L.filter(x => !x.pre && x.at < b.t - 30 * 6e4).pop();
+    o.n++;
+    if (a) { o.cmp++; o.g0 += gap(a); o.g1 += gap(b); if (['m1', 'm2'].some(k => a[k][0] !== b[k][0] || a[k][1] !== b[k][1])) o.ch++; }
+    const V = P[id]; if (!V) continue;
+    o.pn++; o.pg += Math.abs(V[0] - V[1]); o.tg += gap(b);
+    const e = [b.m1[0] * V[0], b.m1[1] * (1 - V[0]), b.m2[0] * V[1], b.m2[1] * (1 - V[1])].map(x => x - 1), g = e.filter(x => x >= 0.02);
+    o.ev.push(...g); if (g.length) o.evM++;
+  }
+  return o;
+}
 async function anaWatchExport() {
   const [obs, pin] = [await anaWatchAll('obs'), await anaWatchAll('pin')];
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ at: new Date().toISOString(), obs, pin })], { type: 'application/json' }));
@@ -7261,7 +7286,7 @@ async function anaWatchRender() {
   try { obs = await anaWatchAll('obs'); pins = await anaWatchAll('pin'); } catch (e) { console.warn('anaWatchRender', e); }
   const el = document.getElementById('ana-watch'); if (!el) return;
   if (!obs.length && !anaWatchOn()) { el.innerHTML = ''; return; }
-  const en = anaEn(), E = _riEsc, s = anaWatchStats(obs, pins);
+  const en = anaEn(), E = _riEsc, s = anaWatchStats(obs, pins), v = anaVetoStats(obs, pins);
   const th = (t) => `<th style="text-align:left;padding:7px 8px;border-bottom:1px solid var(--brd2);font-weight:600;color:var(--text2);white-space:nowrap">${t}</th>`, td = (t) => `<td style="padding:7px 8px;border-bottom:1px solid var(--brd);vertical-align:top">${t}</td>`;
   const tbl = (x) => `<div style="overflow-x:auto;margin-top:8px"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11px">${x}</table></div>`, small = (t) => `<span style="color:var(--text3);font-size:10px">${t}</span>`;
   const loc = en ? 'en-GB' : 'cs-CZ', pp = (x) => (x * 100).toFixed(1).replace('.', en ? '.' : ',') + (en ? ' pp' : ' p. b.'), dt = (t) => new Date(t).toLocaleString(loc, { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -7278,6 +7303,13 @@ async function anaWatchRender() {
     + (s.pins ? tbl(`<tr>${th(en ? 'Tipsport read after a Pinnacle move' : 'Čtení Tipsportu po pohybu Pinnacle')}${th(en ? 'Moves' : 'Pohybů')}${th(en ? 'Tipsport followed' : 'Tipsport dorovnal')}${th(en ? 'EV still 2 % or more' : 'EV ještě aspoň 2 %')}</tr>` + s.ages.map(g => `<tr>${td(`${g.b[0]}-${g.b[1]} min`)}${td(g.n)}${td(g.n ? anaPct(g.fo / g.n) : '-')}${td(g.n ? `${g.ev} ${small('/ ' + g.n)}` : '-')}</tr>`).join(''))
       + note(en ? `Matches with a Pinnacle history: ${s.pins}. Move = at least 2 pp and 5 % within 5 minutes. Under about 20 moves per row the numbers are only a hint. Data analysis, not betting advice.` : `Zápasů s historií Pinnacle: ${s.pins}. Pohyb = aspoň 2 p. b. a 5 % během 5 minut. Pod zhruba 20 pohybů na řádek je to jen náznak. Analýza dat, ne doporučení k sázce.`)
       : note(en ? 'The comparison with Pinnacle fills in by itself after the matches: at once for scanned ones, for the others about once a week (1 call of the quota per game).' : 'Srovnání s Pinnacle se doplní samo po zápasech: u naskenovaných hned, u ostatních asi jednou za týden (1 volání z kvóty na hru).'))
+    + (v.n || anaWatchOn() ? tbl(`<tr>${th(en ? 'Map odds after the veto (CS2 best of 3)' : 'Kurzy na mapy po vetu (CS2, BO3)')}${th('')}</tr>`
+      + [[en ? 'Matches read 5 minutes before the start' : 'Zápasů přečtených 5 minut před začátkem', v.n],
+        [en ? 'Odds on map 1 or 2 changed since the last hourly reading' : 'Kurz na 1. nebo 2. mapu se změnil od hodinového čtení', v.cmp ? `${v.ch} ${small('/ ' + v.cmp)}` : '-'],
+        [en ? 'Tipsport: gap between map 1 and map 2, before and after' : 'Tipsport: rozdíl mezi 1. a 2. mapou předtím a potom', v.cmp ? `${pp(v.g0 / v.cmp)} → ${pp(v.g1 / v.cmp)}` : '-'],
+        [en ? 'Pinnacle: the same gap at that moment' : 'Pinnacle: stejný rozdíl ve stejnou chvíli', v.pn ? `${pp(v.pg / v.pn)} ${small(`(${en ? 'Tipsport' : 'Tipsport'} ${pp(v.tg / v.pn)}, ${en ? 'matches' : 'zápasů'}: ${v.pn})`)}` : '-'],
+        [en ? 'Matches with a map at EV 2 % or more against Pinnacle' : 'Zápasů, kde měla některá mapa EV aspoň 2 % proti Pinnacle', v.pn ? `${v.evM} ${small('/ ' + v.pn)}` : '-']].map(([x, y]) => `<tr>${td(x)}${td(y)}</tr>`).join(''))
+      + note(en ? 'About 30 matches are needed to say whether Tipsport takes the veto into account.' : 'Aby šlo říct, jestli Tipsport s vetem počítá, je potřeba asi 30 zápasů.') : '')
     + (s.rows.length ? `<details data-m style="margin-top:8px"${wasOpen ? ' open' : ''}><summary style="cursor:pointer;font-family:var(--mono);font-size:11px;color:var(--accent,#3d6fff)">${en ? 'match by match' : 'po jednotlivých zápasech'}</summary>` + tbl(`<tr>${th(en ? 'Match' : 'Zápas')}${th(en ? 'First odds' : 'První kurz')}${th(en ? 'Last odds' : 'Poslední kurz')}${th(en ? 'Readings' : 'Čtení')}${th(en ? 'Changes' : 'Změn')}${th(en ? 'Biggest step' : 'Největší krok')}</tr>` + s.rows.slice(0, 60).map(r => `<tr>${td(`${E(r.o.a)} - ${E(r.o.b)}<br>${small(`${ANA_GAMES[r.o.g || 17] || ''} · ${dt(r.o.t)}`)}`)}${td(r.f.w.map(x => x.toFixed(2)).join(' : '))}${td(r.o.w.map(x => x.toFixed(2)).join(' : '))}${td(r.n)}${td(r.ch)}${td(r.n > 1 ? pp(r.mx) : '-')}</tr>`).join(''))
       + `<a href="#" style="font-family:var(--mono);font-size:10px;color:var(--accent,#3d6fff)" onclick="event.preventDefault();anaWatchExport()">${en ? 'download readings (JSON)' : 'stáhnout čtení (JSON)'}</a></details>` : '') + '</details>';
 }
@@ -7460,7 +7492,7 @@ function anaRender() {
     : !upc.length ? (en ? `Loaded ${dt(T.at)}, all matches have started. Click the bookmark on Tipsport again.` : `Načteno ${dt(T.at)}, všechny zápasy už začaly. Klikni na Tipsportu na záložku znovu.`)
     : (ageH < 3 ? '✓ ' : '⚠ ') + (en ? `${upc.length} matches, loaded ${dt(T.at)}` : `zápasů: ${upc.length}, načteno ${dt(T.at)}`) + (ageH < 3 ? '' : (en ? '. The odds are old, load again.' : '. Kurzy jsou staré, načti je znovu.')),
     tipOk, `<div>${bm} ${small(en ? 'bookmark for both sites; on Tipsport it also reads your tickets, they stay in this browser' : 'záložka pro oba weby; na Tipsportu přečte i tvoje tikety, zůstanou jen v tomto prohlížeči')}</div>
-    <label style="font-family:var(--mono);font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center"><input type="checkbox" id="ana-watch-on" ${anaWatchOn() ? 'checked' : ''} onchange="anaPut(ANA_WATCH_KEY,this.checked);anaWatchRender()"> ${en ? 'then read the odds of all esports once an hour while the Tipsport tab stays open' : 'potom číst kurzy všech esportů jednou za hodinu, dokud je karta Tipsportu otevřená'}</label>`);
+    <label style="font-family:var(--mono);font-size:10px;color:var(--text2);display:flex;gap:6px;align-items:center"><input type="checkbox" id="ana-watch-on" ${anaWatchOn() ? 'checked' : ''} onchange="anaPut(ANA_WATCH_KEY,this.checked);anaWatchRender()"> ${en ? 'then read the odds of all esports once an hour (CS2 best of 3 also 5 minutes before the start) while the Tipsport tab stays open' : 'potom číst kurzy všech esportů jednou za hodinu (BO3 v CS2 i 5 minut před začátkem), dokud je karta Tipsportu otevřená'}</label>`);
   const hOk = upc.length && nH === upc.length;
   h += card(2, 'HLTV', !upc.length ? (en ? 'After Tipsport: open the HLTV match list and click the same bookmark.' : 'Po Tipsportu: otevři seznam zápasů na HLTV a klikni na stejnou záložku.')
     : (nH ? '✓ ' : '') + (en ? `data for ${nH} of ${upc.length} matches` : `data pro ${nH} z ${upc.length} zápasů`) + (nH < upc.length ? (en ? '. Open the match list and click the bookmark; bo3.gg is used where HLTV is missing.' : '. Otevři seznam zápasů a klikni na záložku; kde HLTV chybí, použije se bo3.gg.') : ''),
