@@ -4500,7 +4500,9 @@ function computeProbAndEdge(entry, confOverrides, formAdjust, oddsT1, oddsT2) {
     const st1 = combineFormSuggestions(entry.h2hDominance?.adjust, entry.analyticsFormSuggest?.adjust);
     const auto = combineFormSuggestions(entry.rankingAdjust?.adjust, st1.value).value;
     const lr = Math.log(br.pRaw / (1 - br.pRaw));
-    if (entry.vrs && fmt === 'BO3') { pRating = 1 / (1 + Math.exp(-(VRS_W_RATING * lr + VRS_W_VRS * vrsDiff(entry.vrs)))); probSource = 'bo3-rating+vrs'; }
+    // VRS only when both teams are listed: an unlisted team counted as 900 points made the forecast worse (29.12.2026, 1,244 BO3
+    // with one listed team: log loss 0.670 -> 0.654; 202 with none: 0.638 -> 0.629)
+    if (entry.vrs && entry.vrs.a && entry.vrs.b && fmt === 'BO3') { pRating = 1 / (1 + Math.exp(-(VRS_W_RATING * lr + VRS_W_VRS * vrsDiff(entry.vrs)))); probSource = 'bo3-rating+vrs'; }
     else { pRating = 1 / (1 + Math.exp(-(br.w || BO3R_W) * lr)); probSource = 'bo3-rating'; }
     p1 = Math.min(0.99, Math.max(0.01, pRating + (formAdjust - auto) / 100));
   } else if (fmt === 'BO3' && entry.vrs && entry.vrs.a && entry.vrs.b) {
@@ -7905,7 +7907,7 @@ function scanRender(at) {
 // p1 values are stored oriented to entry.team1. Reference = Pinnacle when listed, else the median of all
 // bookmakers' vig-free prices (Polymarket/Kalshi shown beside it). Not part of the model probability.
 // v4.5: a few names that bookmakers, OddsPapi and HLTV write differently
-const SHARP_ALIAS = { passionuaacademy: 'passionacademy', passionua: 'passion', natusvincere: 'navi', natusvincerejunior: 'navijunior', ninjasinpyjamas: 'nip', whitebit: 'wbt', nicetry: 'nt', themongolz: 'mongolz' };
+const SHARP_ALIAS = { passionuaacademy: 'passionacademy', passionua: 'passion', natusvincere: 'navi', natusvincerejunior: 'navijunior', ninjasinpyjamas: 'nip', whitebit: 'wbt', nicetry: 'nt', themongolz: 'mongolz', eacopenhagen: 'eac', academycopenhagen: 'eac' };
 function sharpNorm(s) {
   const n = String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/\b(esports?|gaming|team|fc|club|e-?sports)\b/g, '').replace(/[^a-z0-9]/g, '');
@@ -10429,7 +10431,10 @@ async function bo3Get(path) {
   if (!r.ok) throw new Error('bo3 ' + r.status);
   return r.json();
 }
+// names that bookmakers and bo3.gg write differently (their search does not find these)
+const BO3_ALIAS = { eacopenhagen: 'EAC', fortressgaming: 'Fortress' };
 async function bo3FindTeam(name) {
+  name = BO3_ALIAS[String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '')] || name;
   const j = await bo3Get('search?name=' + encodeURIComponent(name));
   const arr = j.results || j.data || (Array.isArray(j) ? j : []);
   if (!arr.length) return null;
@@ -10588,7 +10593,8 @@ function vrsFind(V, name) {
   const n = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   if (!n) return null;
   if (V.teams[n]) return { ...V.teams[n] };
-  const k = Object.keys(V.teams).find(x => n.length >= 4 && x.length >= 4 && (x.startsWith(n) || n.startsWith(x)));
+  const sub = (x) => (x.match(/(academy|juniors?|youth|female|women|ladies)$/) || [''])[0].slice(0, 4);   // an academy is not its main team
+  const k = Object.keys(V.teams).find(x => sub(x) === sub(n) && n.length >= 4 && x.length >= 4 && (x.startsWith(n) || n.startsWith(x)));
   return k ? { ...V.teams[k] } : null;
 }
 function vrsDiff(v) {
