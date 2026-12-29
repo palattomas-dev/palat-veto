@@ -7113,7 +7113,7 @@ function anaBetHtml(th, td, tbl, small) {
 // ── hourly watch of the Tipsport odds (27.12.2026) ──
 // The Tipsport tab reads the odds once an hour and hands them over; here they are stored and, after the match, compared with
 // the free Pinnacle history. DB vp-watch: obs { k: id|minute, id, at, a, b, t, bo, w, m1.., pre: 1 = the reading 5 minutes before
-// a CS2 best of 3 }, pin { id, S: [[minute, chance of A]], V: Pinnacle chance of A on map 1 and 2 at that reading and at the start }
+// a CS2 best of 3, q: 1 = the quick reading of the CS2 winner odds every 5 minutes }, pin { id, S: [[minute, chance of A]], V: Pinnacle chance of A on map 1 and 2 at that reading and at the start }
 const ANA_WATCH_KEY = 'vp_ana_watch';
 // OddsPapi sports; the winner market is sport * 10 + 1 with outcomes +0 and +1 (documented for 16, 17, 18 and 61)
 const ANA_GAMES = { 16: 'Dota 2', 17: 'CS2', 18: 'LoL', 56: 'Call of Duty', 57: 'Overwatch', 58: 'Rainbow Six', 59: 'Rocket League', 60: 'StarCraft', 61: 'Valorant', 62: 'Arena of Valor', 63: 'King of Glory', 65: 'Honor of Kings', 83: 'Mobile Legends' };
@@ -7141,8 +7141,9 @@ async function anaWatchStore(S) {
     for (const m of x.m.slice(0, 200)) {
       const t = Date.parse(m && m.t), w = m && anaPair(m.w);
       if (!w || !m.a || !m.b || !isFinite(t) || at > t) continue;
-      const id = String(m.id).slice(0, 20), r = { k: id + '|' + Math.floor(at / 6e4), id, at, a: String(m.a).slice(0, 60), b: String(m.b).slice(0, 60), t, bo: [1, 3, 5, 7].includes(+m.bo) ? +m.bo : 3, w, g: ANA_GAMES[m.g] ? +m.g : 17 };
+      const id = String(m.id).slice(0, 20), r = { k: id + '|' + Math.floor(at / 6e4) + (m.q ? 'q' : ''), id, at, a: String(m.a).slice(0, 60), b: String(m.b).slice(0, 60), t, bo: [1, 3, 5, 7].includes(+m.bo) ? +m.bo : 3, w, g: ANA_GAMES[m.g] ? +m.g : 17 };
       if (m.pre) r.pre = 1;
+      if (m.q) r.q = 1;
       ['m1', 'm2', 'm3'].forEach(k => { const v = anaPair(m[k]); if (v) r[k] = v; });
       if (Array.isArray(m.tot)) r.tot = m.tot.filter(q => Array.isArray(q) && isFinite(+q[0]) && anaOdd(q[1]) && anaOdd(q[2])).slice(0, 6).map(q => [+q[0], anaOdd(q[1]), anaOdd(q[2])]);
       rows.push(r);
@@ -7226,20 +7227,22 @@ const anaNv = (w) => (1 / w[0]) / (1 / w[0] + 1 / w[1]);
 function anaWatchStats(obs, pins) {
   const M = {}, P = {}; pins.forEach(x => { if (x.S && x.S.length) P[x.id] = x.S; });
   obs.forEach(o => { (M[o.id] = M[o.id] || []).push(o); });
-  const bands = [[24, 1e9], [6, 24], [2, 6], [0, 2]].map(b => ({ b, n: 0, ch: 0, d: 0 })), ages = [[0, 15], [15, 30], [30, 60], [60, 120]].map(b => ({ b, n: 0, fo: 0, ev: 0 }));
+  const bands = [[24, 1e9], [6, 24], [2, 6], [0, 2]].map(b => ({ b, n: 0, ch: 0, d: 0 })), ages = [[0, 5], [5, 10], [10, 15], [15, 30], [30, 60], [60, 120]].map(b => ({ b, n: 0, fo: 0, ev: 0 }));
   const rows = [], games = {}; let moves = 0;
   for (const id in M) {
     const L = M[id].sort((x, y) => x.at - y.at); let ch = 0, mx = 0;
     const gm = games[L[0].g || 17] = games[L[0].g || 17] || { m: 0, n: 0, ch: 0, d: 0, mv: 0 }; gm.m++;
-    for (let i = 1; i < L.length; i++) {
-      const same = L[i].w[0] === L[i - 1].w[0] && L[i].w[1] === L[i - 1].w[1], d = Math.abs(anaNv(L[i].w) - anaNv(L[i - 1].w));
-      if (!same) ch++; mx = Math.max(mx, d);
-      if (L[i].at - L[i - 1].at > 100 * 6e4 || L[i].pre || L[i - 1].pre) continue;   // a gap (computer asleep) or the reading before the start is not an hourly step
-      const h = (L[i].t - L[i].at) / 3600e3, q = bands.find(x => h >= x.b[0] && h < x.b[1]);
+    const step = (K, i) => [K[i].w[0] === K[i - 1].w[0] && K[i].w[1] === K[i - 1].w[1], Math.abs(anaNv(K[i].w) - anaNv(K[i - 1].w))];
+    for (let i = 1; i < L.length; i++) { const [same, d] = step(L, i); if (!same) ch++; mx = Math.max(mx, d); }
+    const H = L.filter(x => !x.q && !x.pre);   // only the hourly readings make hourly steps
+    for (let i = 1; i < H.length; i++) {
+      const [same, d] = step(H, i);
+      if (H[i].at - H[i - 1].at > 100 * 6e4) continue;   // a gap: the computer was asleep
+      const h = (H[i].t - H[i].at) / 3600e3, q = bands.find(x => h >= x.b[0] && h < x.b[1]);
       if (q) [q, gm].forEach(z => { z.n++; if (!same) { z.ch++; z.d += d; } });
     }
     rows.push({ o: L[L.length - 1], f: L[0], n: L.length, ch, mx, pin: !!P[id] });
-    // Pinnacle moves by at least 2 pp and 5 % within 5 minutes: how far has Tipsport followed at its next reading?
+    // Pinnacle moves by at least 2 pp and 5 % within 5 minutes: how far has Tipsport followed at the first reading in every time band after it?
     const S = P[id]; if (!S) continue;
     const at = (m) => { let r = null; for (const x of S) { if (x[0] > m) break; r = x[1]; } return r; };
     const seen = {};
@@ -7247,13 +7250,16 @@ function anaWatchStats(obs, pins) {
       const p0 = at(S[i][0] - 5); if (p0 == null) continue;
       const up = S[i][1] > p0, a = up ? p0 : 1 - p0, b = up ? S[i][1] : 1 - S[i][1];
       if (b - a < 0.02 || b / a < 1.05 || seen[up]) continue;
-      const tm = S[i][0] * 6e4, pre = L.filter(o => o.at <= tm && tm - o.at < 3 * 3600e3).pop(), post = L.find(o => o.at > tm);
-      if (!pre || !post) continue;
+      const tm = S[i][0] * 6e4, pre = L.filter(o => o.at <= tm && tm - o.at < 3 * 3600e3).pop();
+      if (!pre || !L.some(o => o.at > tm)) continue;
       seen[up] = 1; moves++; gm.mv++;
-      const age = (post.at - tm) / 6e4, g = ages.find(x => age >= x.b[0] && age < x.b[1]), pn = at(post.at / 6e4), pb = at(pre.at / 6e4);
-      if (!g || Math.abs(pn - pb) < 0.01) continue;
+      for (const g of ages) {
+      const post = L.find(o => o.at > tm && (o.at - tm) / 6e4 >= g.b[0] && (o.at - tm) / 6e4 < g.b[1]); if (!post) continue;
+      const pn = at(post.at / 6e4), pb = at(pre.at / 6e4);
+      if (Math.abs(pn - pb) < 0.01) continue;
       g.n++; g.fo += Math.max(-1, Math.min(2, (anaNv(post.w) - anaNv(pre.w)) / (pn - pb)));
       if ((up ? post.w[0] * pn : post.w[1] * (1 - pn)) - 1 >= 0.02) g.ev++;
+      }
     }
   }
   return { bands, ages, moves, games, rows: rows.sort((x, y) => y.o.at - x.o.at), last: obs.reduce((x, o) => Math.max(x, o.at), 0), times: new Set(obs.map(o => Math.floor(o.at / 6e4))).size, pins: Object.keys(P).length };
@@ -7295,7 +7301,7 @@ async function anaWatchRender() {
   const note = (t) => `<div style="font-family:var(--mono);font-size:10px;color:var(--text3);margin:6px 0 0;line-height:1.7">${t}</div>`;
   const bn = en ? ['over 24 h', '6 to 24 h', '2 to 6 h', 'under 2 h'] : ['víc než 24 h', '6 až 24 h', '2 až 6 h', 'méně než 2 h'];
   el.innerHTML = `<details open style="margin-top:20px"><summary class="v3-sec-title" style="cursor:pointer">${en ? 'How Tipsport odds move (all esports)' : 'Jak se hýbou kurzy Tipsportu (všechny esporty)'}</summary>`
-    + note((anaWatchOn() ? (en ? 'Hourly watch is on.' : 'Hodinové sledování je zapnuté.') : (en ? 'Hourly watch is off.' : 'Hodinové sledování je vypnuté.'))
+    + note((anaWatchOn() ? (en ? 'Hourly watch is on, CS2 every 5 minutes in the last 12 hours before the start.' : 'Hodinové sledování je zapnuté, CS2 posledních 12 hodin před začátkem každých 5 minut.') : (en ? 'Hourly watch is off.' : 'Hodinové sledování je vypnuté.'))
       + (s.last ? (en ? ` Last reading ${dt(s.last)}, ${s.times} readings, ${s.rows.length} matches.` : ` Poslední čtení ${dt(s.last)}, čtení: ${s.times}, zápasů: ${s.rows.length}.`) : (en ? ' It starts after the next click on the bookmark at Tipsport.' : ' Začne po dalším kliknutí na záložku na Tipsportu.'))
       + (late ? `<br><span style="color:var(--yellow)">⚠ ${en ? 'No reading for more than 90 minutes: the Tipsport tab is closed, reloaded or the computer was asleep. Click the bookmark again.' : 'Víc než 90 minut bez čtení: karta Tipsportu je zavřená nebo znovu načtená, případně počítač spal. Klikni na záložku znovu.'}</span>` : ''))
     + (s.bands.some(b => b.n) ? tbl(`<tr>${th(en ? 'Time to start' : 'Do začátku')}${th(en ? 'Hourly steps' : 'Hodinových kroků')}${th(en ? 'Odds changed' : 'Kurz se změnil')}${th(en ? 'Average move' : 'Průměrný pohyb')}</tr>` + s.bands.map((b, i) => `<tr>${td(bn[i])}${td(b.n)}${td(b.n ? `${anaPct(b.ch / b.n)} ${small(`(${b.ch})`)}` : '-')}${td(b.ch ? pp(b.d / b.ch) : '-')}</tr>`).join('')) : '')

@@ -155,10 +155,13 @@
       let last = Date.now(), busy = false, on = true, timer = 0;
       // CS2 best of 3: one more reading about 5 minutes before the start, when the veto is known (asked for by Tom, 28.12.2026)
       const plan = {}, PRE = 6 * 60e3;
+      // CS2: the winner odds every 5 minutes in the last 12 hours before the start (asked for by Tom, 29.12.2026). One request for the
+      // whole list, no match details, and only while a known match is that close
+      const QUICK = PV.quick || 5 * 60e3, SOON = 12 * 3600e3, cs = { ids: [], m: {}, last: Date.now() };
       const stop = (txt) => { on = false; clearInterval(timer); window.__pvWatch = null; if (txt) { say(txt); setTimeout(() => box.remove(), 6000); } else box.remove(); };
       window.__pvWatch = () => stop('');
       const show = (extra) => {
-        say((cz ? `sleduji kurzy jednou za hodinu (BO3 v CS2 ještě 5 minut před začátkem), tuhle kartu nech otevřenou. Naposledy ${hm(last)}, další ${hm(last + EVERY)}. ` : `sledujem kurzy raz za hodinu (BO3 v CS2 ešte 5 minút pred začiatkom), túto kartu nechaj otvorenú. Naposledy ${hm(last)}, ďalšie ${hm(last + EVERY)}. `) + (extra || ''));
+        say((cz ? `sleduji kurzy jednou za hodinu (CS2 posledních 12 hodin před začátkem každých 5 minut), tuhle kartu nech otevřenou. Naposledy ${hm(last)}, další ${hm(last + EVERY)}. ` : `sledujem kurzy raz za hodinu (CS2 posledných 12 hodín pred začiatkom každých 5 minút), túto kartu nechaj otvorenú. Naposledy ${hm(last)}, ďalšie ${hm(last + EVERY)}. `) + (extra || ''));
         const b = document.createElement('button'); b.textContent = cz ? 'vypnout' : 'vypnúť';
         b.style.cssText = 'margin-left:6px;background:none;border:1px solid #3d6fff;border-radius:5px;color:#e8ecf8;font:11px monospace;cursor:pointer';
         b.onclick = () => stop(cz ? 'sledování vypnuto.' : 'sledovanie vypnuté.'); box.appendChild(b);
@@ -178,12 +181,15 @@
       const round = async () => {
         const at = new Date().toISOString(), all = [];
         let bad = 0;
-        for (const [id, g] of await readGames()) {
+        const games = await readGames();
+        cs.ids = games.filter(x => x[1] === 17).map(x => +x[0]);
+        for (const [id, g] of games) {
           try {
             const r = await readMatches(near(await readList(+id)), true);
             r.out.filter(m => m.bo !== 2).forEach(({ id, a, b, t, bo, w, m1, m2, m3, tot }) => all.push({ g, id, a, b, t, bo, w, m1, m2, m3, tot }));   // best of 2 can end in a draw
           } catch (e) { bad++; }
         }
+        all.forEach(m => { if (m.g === 17) cs.m[m.id] = { a: m.a, b: m.b, bo: m.bo, t: Date.parse(m.t) }; });
         all.forEach(m => { if (m.g === 17 && m.bo === 3) { const t = Date.parse(m.t); if (!plan[m.id] || plan[m.id].t !== t) plan[m.id] = { id: m.id, nameFull: m.a + ' - ' + m.b, t }; } });
         if (on && all.length) save(load().concat([{ at, m: all }]));
         return { n: all.length, bad };
@@ -201,10 +207,24 @@
         });
         if (on && got.length) { save(load().concat([{ at, m: got }])); await hand(); }
       };
+      const quick = async () => {
+        const now = Date.now(), soon = (t) => t > now && t - now <= SOON;
+        for (const id in cs.m) if (cs.m[id].t < now - 3600e3) delete cs.m[id];
+        if (now - cs.last < QUICK || !cs.ids.length || !Object.values(cs.m).some(x => soon(x.t))) return;
+        cs.last = now;
+        const at = new Date(now).toISOString(), got = [];
+        for (const sid of cs.ids) for (const L of await readList(sid)) {
+          const x = cs.m[L.id], t = Date.parse(L.dateClosed) || +L.dateClosed; if (!x || !soon(t)) continue;   // a new match waits for the hourly round
+          x.t = t;
+          const c = ((L.oppRows || [])[0] || {}).oppsTab || [], o = (k) => { const y = c.find(z => z && String(z.type) === k); return y && y.bettingEnabled !== false && y.odd > 1 ? y.odd : null; };
+          if (o('1') && o('2')) got.push({ g: 17, q: 1, id: L.id, a: x.a, b: x.b, t: new Date(t).toISOString(), bo: x.bo, w: [o('1'), o('2')] });
+        }
+        if (on && got.length) { save(load().concat([{ at, m: got }])); await hand(); }
+      };
       const tick = async (first) => {
         if (busy || !on) return;
-        if (!first && Date.now() - last < EVERY) { busy = true; try { await before(); } catch (e) { /* tried again in a minute */ } busy = false; return; }
-        busy = true; last = Date.now();
+        if (!first && Date.now() - last < EVERY) { busy = true; try { await before(); } catch (e) { /* tried again in a minute */ } try { await quick(); } catch (e) { /* the next one in 5 minutes */ } busy = false; return; }
+        busy = true; last = cs.last = Date.now();
         let extra = '';
         try {
           const r = await round();
