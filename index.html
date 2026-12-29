@@ -1435,7 +1435,7 @@ const TRANSLATIONS = {
     'opt-partial':    '⚠ Částečně',
     'opt-wrong':      '❌ Špatně',
     'import-title':   'HLTV Page HTML',
-    'footer-version': 'CS2 TRADER DASHBOARD · v4.4 - Veto + Probability',
+    'footer-version': 'CS2 TRADER DASHBOARD · v4.5 - Veto + Probability',
     'footer-author':  'Tomáš Palát',
     'modal-seq':     '🎯 Predikovaná sekvence veta',
     'modal-compare': '⚖ Predikce vs. Realita',
@@ -1458,7 +1458,7 @@ const TRANSLATIONS = {
   },
   en: {
     'th-was':         'WAS',
-    'footer-version': 'CS2 TRADER DASHBOARD · v4.4 - Veto + Probability',
+    'footer-version': 'CS2 TRADER DASHBOARD · v4.5 - Veto + Probability',
     'footer-author':  'Tomáš Palát',
     'modal-seq':      '🎯 Predicted veto sequence',
     'modal-was':      '⚖️ Veto Accuracy',
@@ -1773,9 +1773,9 @@ function parseHLTVMapStats(raw) {
   for (const map of allMaps) {
     maps[map] = {
       t1: { wr: winBlock[map]?.t1.val ?? null, fp: pickBlock[map]?.t1.val ?? null, fb: banBlock[map]?.t1.val ?? null,
-             played: winBlock[map]?.t1.count ?? null, name: t1, comment: null },
+             played: winBlock[map]?.t1.count ?? null, fpN: pickBlock[map]?.t1.count ?? null, fbN: banBlock[map]?.t1.count ?? null, name: t1, comment: null },
       t2: { wr: winBlock[map]?.t2.val ?? null, fp: pickBlock[map]?.t2.val ?? null, fb: banBlock[map]?.t2.val ?? null,
-             played: winBlock[map]?.t2.count ?? null, name: t2, comment: null }
+             played: winBlock[map]?.t2.count ?? null, fpN: pickBlock[map]?.t2.count ?? null, fbN: banBlock[map]?.t2.count ?? null, name: t2, comment: null }
     };
   }
   return { maps, teams: [t1, t2] };
@@ -2583,7 +2583,7 @@ function h2hCounts(rec) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  CS2 VETO ENGINE — Production v4.4 - Veto + Probability
+//  CS2 VETO ENGINE — Production v4.5 - Veto + Probability
 //  Pure functions: calcConfidence · classifySignal · mapScore
 //  Pipeline: buildMatrix → simulateVeto → buildReason
 // ═══════════════════════════════════════════════════════════
@@ -2718,8 +2718,8 @@ function buildMapEntry(rawT1, rawT2, h2hT1, h2hT2, t1name, t2name, map, missingL
   const conf1 = (s1.played === 0) ? conf1raw : applyLineupPenalty(conf1raw, lineupFlagT1);
   const conf2 = (s2.played === 0) ? conf2raw : applyLineupPenalty(conf2raw, lineupFlagT2);
   return {
-    t1: { ...s1, wr: wr1, fp: fp1, fb: fb1, conf: conf1, confRaw: conf1raw, lineupFlag: lineupFlagT1, sig: classifySignal(conf1, conf2, h2hT1, { wr: wr2, fb: fb2 }), h2h: h2hT1 ?? null },
-    t2: { ...s2, wr: wr2, fp: fp2, fb: fb2, conf: conf2, confRaw: conf2raw, lineupFlag: lineupFlagT2, sig: classifySignal(conf2, conf1, h2hT2, { wr: wr1, fb: fb1 }), h2h: h2hT2 ?? null },
+    t1: { ...s1, wrRaw: s1.wr ?? null, fpRaw: s1.fp ?? null, fbRaw: s1.fb ?? null, wr: wr1, fp: fp1, fb: fb1, conf: conf1, confRaw: conf1raw, lineupFlag: lineupFlagT1, sig: classifySignal(conf1, conf2, h2hT1, { wr: wr2, fb: fb2 }), h2h: h2hT1 ?? null },
+    t2: { ...s2, wrRaw: s2.wr ?? null, fpRaw: s2.fp ?? null, fbRaw: s2.fb ?? null, wr: wr2, fp: fp2, fb: fb2, conf: conf2, confRaw: conf2raw, lineupFlag: lineupFlagT2, sig: classifySignal(conf2, conf1, h2hT2, { wr: wr1, fb: fb1 }), h2h: h2hT2 ?? null },
   };
 }
 
@@ -3016,6 +3016,45 @@ function veto3Pick(maps, matrix, team, opp, tot) {
   return vetoBArgmax(maps, m => BO3_PICK_SHARE_W * veto3Share(matrix, m, team, tot) + (matrix[m]?.[team]?.conf ?? 0) / 100 - BO3_PICK_OPP_W * (matrix[m]?.[opp]?.conf ?? 0) / 100);
 }
 
+// BO3 logic v4.5 (29.12.2026): each step is a choice among the maps still left, scored by both teams' share of maps played, win rate,
+// ban % and pick %. Weights = conditional logit fitted on real bo3.gg vetoes (Sep 2025 - Sep 2026), separately for the first bans, the
+// picks and the second bans. Test on 3,337 later BO3 (fit Sep-Mar, test Apr-Sep 2026, weaker team by Elo starts): WAS 51.9% -> 55.6%,
+// decider 28.0% -> 35.0%, both halves agree; tier S+A (489): 50.4 -> 55.6 and 27.0 -> 32.1. The rates there were rebuilt from the vetoes
+// with the HLTV definition. Without ban % or pick % for either team the v4.4 rules are used.
+// Order of weights: [own, opponent] for share, win rate, ban rate, pick rate.
+const VETO45_W = [
+  [-5.47, 0.47, -3.59, 1.73, 5.98, -2.68, 1.33, 0.70],
+  [0.80, 0.63, 3.35, -3.50, -2.76, 1.19, 2.90, -2.00],
+  [-1.55, -0.80, -2.64, 1.34, 2.71, -0.94, -1.70, 0.37]];
+function veto45Ready(matrix) {
+  return ['t1', 't2'].every(t => ['fbRaw', 'fpRaw'].every(k => Object.keys(matrix).some(m => (matrix[m]?.[t]?.[k] ?? 0) > 0)));
+}
+function veto45Rates(matrix, m, t, tot) {
+  const d = matrix[m]?.[t] || {}, n = d.played ?? 0, sh = (v, c, p) => v == null ? p : ((v / 100) * (c ?? 10) + 2 * p) / ((c ?? 10) + 2);
+  return [n / tot[t], ((d.wrRaw ?? 50) / 100 * n + 2) / (n + 4), sh(d.fbRaw, d.fbN, 0.4), sh(d.fpRaw, d.fpN, 0.2)];
+}
+// kind: 0 = first ban, 1 = pick, 2 = second ban
+function veto45Score(matrix, m, team, kind, tot) {
+  const a = veto45Rates(matrix, m, team, tot), b = veto45Rates(matrix, m, team === 't1' ? 't2' : 't1', tot), w = VETO45_W[kind];
+  return a.reduce((s, x, i) => s + w[2 * i] * x + w[2 * i + 1] * b[i], 0);
+}
+// One random veto from the same model (t1 starts): used for the scenarios.
+function veto45Sampler(matrix) {
+  const maps = Object.keys(matrix), tot = veto3Totals(matrix), W = {};
+  ['t1', 't2'].forEach(t => { W[t] = [0, 1, 2].map(k => maps.map(m => Math.exp(veto45Score(matrix, m, t, k, tot)))); });
+  return (first, rnd) => {
+    const left = maps.map((_, i) => i), out = [];
+    for (let s = 0; s < 6 && left.length > 1; s++) {
+      const t = (s % 2 === 0) === (first === 't1') ? 't1' : 't2', w = W[t][s >> 1];
+      let u = rnd() * left.reduce((a, i) => a + w[i], 0), j = 0;
+      while (j < left.length - 1 && (u -= w[left[j]]) > 0) j++;
+      out.push({ action: s >> 1 === 1 ? 'PICK' : 'BAN', map: maps[left[j]], side: t }); left.splice(j, 1);
+    }
+    out.push({ action: 'LEFT', map: left.length === 1 ? maps[left[0]] : pickDecider(left.map(i => maps[i]), matrix) });
+    return out;
+  };
+}
+
 /**
  * pickHighestDelta — returns the map where `team` has the greatest positive advantage.
  * Delta = Score(team) − Score(opponent). Used for profit picks.
@@ -3190,13 +3229,15 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
   }
 
   // Step 1a — Team 1 auto-ban (own weakest map; BO3 v4.4 by share of maps played + confidence, BO5 by logic B)
-  const bo3Tot = veto3Totals(matrix);
-  const ban1 = isBO5 ? vetoBBan1(rem(), matrix, 't1') : veto3Ban(rem(), matrix, 't1', bo3Tot);
+  const bo3Tot = veto3Totals(matrix), v45 = !isBO5 && veto45Ready(matrix);
+  const ban3x = (ms, t, k) => v45 ? vetoBArgmax(ms, m => veto45Score(matrix, m, t, k, bo3Tot)) : veto3Ban(ms, matrix, t, bo3Tot);
+  const pick3x = (ms, t, o) => v45 ? vetoBArgmax(ms, m => veto45Score(matrix, m, t, 1, bo3Tot)) : veto3Pick(ms, matrix, t, o, bo3Tot);
+  const ban1 = isBO5 ? vetoBBan1(rem(), matrix, 't1') : ban3x(rem(), 't1', 0);
   steps.push(step('BAN', ban1, t1name, 'perma'));
   reasons.push(buildReason('BAN', ban1, 't1', matrix[ban1]?.t1, matrix[ban1]?.t2, t1name, t2name));
 
   // Step 1b — Team 2 auto-ban
-  const ban2 = isBO5 ? vetoBBan1(rem(), matrix, 't2') : veto3Ban(rem(), matrix, 't2', bo3Tot);
+  const ban2 = isBO5 ? vetoBBan1(rem(), matrix, 't2') : ban3x(rem(), 't2', 0);
   steps.push(step('BAN', ban2, t2name, 'perma'));
   reasons.push(buildReason('BAN', ban2, 't2', matrix[ban2]?.t2, matrix[ban2]?.t1, t2name, t1name));
 
@@ -3219,7 +3260,7 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
     }
   } else {
     // BO3 v4.4: 2 picks (share + own confidence - half of the opponent's), 2 own-weakest bans, decider
-    const pick1    = veto3Pick(rem(), matrix, 't1', 't2', bo3Tot);
+    const pick1    = pick3x(rem(), 't1', 't2');
     const pick1type = matrix[pick1]?.t1?.sig === 'punish' ? 'punish' : 'comfort';
     steps.push(step(pick1type === 'punish' ? 'PUNISH' : 'PICK', pick1, t1name, pick1type));
     reasons.push(buildReason(pick1type === 'punish' ? 'PUNISH' : 'PICK', pick1, 't1', matrix[pick1]?.t1, matrix[pick1]?.t2, t1name, t2name));
@@ -3233,36 +3274,42 @@ function simulateVetoCore(matrix, t1name, t2name, format = 'BO3') {
     // way, and M2 gets a second candidate: whichever team does NOT win the
     // shared map falls back to their own next-best pick. Zero behavior
     // change when favorites don't collide (the common case).
-    const t2TrueFavorite = veto3Pick(rem(), matrix, 't2', 't1', bo3Tot);
+    const t2TrueFavorite = pick3x(rem(), 't2', 't1');
     const orderCollision = t2TrueFavorite === pick1;
 
     const pick2Cands = rem().filter(m => m !== pick1);
     const pick2pool  = pick2Cands.length ? pick2Cands : rem();
-    const pick2      = veto3Pick(pick2pool, matrix, 't2', 't1', bo3Tot);
+    const pick2      = pick3x(pick2pool, 't2', 't1');
     const pick2type  = matrix[pick2]?.t2?.sig === 'punish' ? 'punish' : 'comfort';
 
     let pick2Alt = null;
     if (orderCollision) {
       // If T2 had gone first instead and claimed the shared favorite (pick1),
       // T1 would have been the one bumped to its own next-best map.
-      pick2Alt = veto3Pick(pick2Cands.length ? pick2Cands : rem(), matrix, 't1', 't2', bo3Tot);
+      pick2Alt = pick3x(pick2Cands.length ? pick2Cands : rem(), 't1', 't2');
     }
 
     steps.push({ ...step(pick2type === 'punish' ? 'PUNISH' : 'PICK', pick2, t2name, pick2type), alt: pick2Alt });
     reasons.push(buildReason(pick2type === 'punish' ? 'PUNISH' : 'PICK', pick2, 't2', matrix[pick2]?.t2, matrix[pick2]?.t1, t2name, t1name));
 
     if (rem().length > 1) {
-      const ban3 = veto3Ban(rem(), matrix, 't1', bo3Tot);
+      const ban3 = ban3x(rem(), 't1', 2);
       steps.push(step('BAN', ban3, t1name, 'counter'));
       reasons.push(buildReason('BAN', ban3, 'self2', matrix[ban3]?.t1, matrix[ban3]?.t2, t1name, t2name));
     }
     if (rem().length > 1) {
-      const ban4 = veto3Ban(rem(), matrix, 't2', bo3Tot);
+      const ban4 = ban3x(rem(), 't2', 2);
       steps.push(step('BAN', ban4, t2name, 'counter'));
       reasons.push(buildReason('BAN', ban4, 'self2', matrix[ban4]?.t2, matrix[ban4]?.t1, t2name, t1name));
     }
   }
 
+  if (v45) steps.forEach((x, i) => {
+    const d = matrix[x.map]?.[x.team === t1name ? 't1' : 't2'], v = x.action === 'BAN' ? d?.fbRaw : d?.fpRaw;
+    if (!reasons[i] || !reasons[i].text) return;
+    reasons[i].text = reasons[i].text.replace('its weakest remaining map', 'its likeliest second ban').replace('svou nejslabší zbývající mapu', 'svůj nejpravděpodobnější druhý ban');
+    if (v != null) reasons[i].text += _lang === 'en' ? ` ${x.action === 'BAN' ? 'Ban' : 'Pick'} rate ${v}%.` : ` Podíl ${x.action === 'BAN' ? 'banů' : 'picků'} ${v} %.`;
+  });
   // Final decider — most balanced surviving map
   const dec = pickDecider(rem(), matrix);
   if (dec && dec !== '???') used.add(dec);
@@ -5244,15 +5291,17 @@ function simulateVetoScenarios(matrix, t1name, t2name, runs = VETO_MC_RUNS, firs
     const eps = gauss() * VETO_MC_NOISE * 100 * Math.sqrt(p * (1 - p) / (n + 3));
     return { ...d, wr: clamp100(d.wr + eps), conf: clamp100((d.conf ?? 50) + eps) };
   };
+  const smp = veto45Ready(matrix) ? veto45Sampler(matrix) : null;
+  if (smp) runs = Math.max(runs, 20000);   // cheap here, and it keeps the order of close scenarios stable
   const full = new Map(), pairs = new Map(), pickC = {}, decC = {};
   let ok = 0;
   for (let r = 0; r < runs; r++) {
     // the favoured order (underdog first) happens in ~70% of simulations, the other order in ~30%; unknown order stays 50/50
     const swap = firstSide ? (rnd() < (firstSide === 't2' ? 0.7 : 0.3)) : (rnd() < 0.5);
     const pm = {};
-    maps.forEach(m => { pm[m] = swap ? { t1: jitter(matrix[m].t2), t2: jitter(matrix[m].t1) } : { t1: jitter(matrix[m].t1), t2: jitter(matrix[m].t2) }; });
+    if (!smp) maps.forEach(m => { pm[m] = swap ? { t1: jitter(matrix[m].t2), t2: jitter(matrix[m].t1) } : { t1: jitter(matrix[m].t1), t2: jitter(matrix[m].t2) }; });
     let steps;
-    try { steps = (swap ? simulateVeto(pm, t2name, t1name, 'BO3') : simulateVeto(pm, t1name, t2name, 'BO3')).steps; }
+    try { steps = smp ? smp(swap ? 't2' : 't1', rnd).map(x => ({ ...x, team: x.side === 't1' ? t1name : t2name })) : (swap ? simulateVeto(pm, t2name, t1name, 'BO3') : simulateVeto(pm, t1name, t2name, 'BO3')).steps; }
     catch (e) { continue; }
     const picks = steps.filter(x => x.action === 'PICK' || x.action === 'PUNISH');
     const dec = steps.find(x => x.action === 'LEFT');
@@ -5280,7 +5329,7 @@ function simulateVetoScenarios(matrix, t1name, t2name, runs = VETO_MC_RUNS, firs
   const toP = (o) => { const r = {}; Object.keys(o).forEach(k => { r[k] = rd(o[k] / ok); }); return r; };
   return { schema: 1, runs: ok, scenarios: top, pairs: topPairs, mapPick: toP(pickC), mapDecider: toP(decC),
            otherP: rd(1 - top.reduce((a, x) => a + x.p, 0)),
-           method: 'wr/conf noise sd=' + VETO_MC_NOISE + '*100*sqrt(p(1-p)/(n+3)); random first team; seeded', noise: VETO_MC_NOISE };
+           method: smp ? 'v4.5 choice model; favoured first team 70%; seeded' : 'wr/conf noise sd=' + VETO_MC_NOISE + '*100*sqrt(p(1-p)/(n+3)); random first team; seeded', noise: smp ? null : VETO_MC_NOISE };
 }
 function showResTab(name) {
   if (!['veto', 'win', 'maps'].includes(name)) name = 'veto';
@@ -5333,8 +5382,8 @@ function renderVetoScenarios(entry) {
     <div style="margin:6px 0 2px;font-family:var(--mono);font-size:10px;color:var(--text3)">${en ? 'Chance a map is the decider' : 'Šance, že mapa skončí jako decider'}</div>
     <div>${decChips || '—'}</div>
     <div class="vs-note">${en
-      ? 'The three scenarios split 100%. They come from simulations that add noise to each map win rate (reduced to 25% of the sampling error, so the favourite stands out more) and randomise which team acts first. They are model frequencies, not calibrated probabilities - the calibration panel in History tracks how often scenario 1 / the top 3 came true.'
-      : 'Tři scénáře dávají dohromady 100 %. Vycházejí ze simulací, které k winrate každé mapy přidávají šum (snížený na 25 % chyby vzorku, aby favorit víc vynikl) a náhodně volí, který tým jedná první. Jsou to četnosti v modelu, ne kalibrované pravděpodobnosti - kalibrace v Historii sleduje, jak často se scénář 1 / první trojice splnily.'}</div>`;
+      ? (String(vs.method || '').startsWith('v4.5') ? 'The three scenarios split 100%, the small number is the share of all simulations. Every ban and pick is drawn from a model fitted on real vetoes (ban %, pick %, maps played, win rate). In a test on 3,337 BO3 the three scenarios claimed 35% and came true in 37%.' : 'The three scenarios split 100%. They come from simulations that add noise to each map win rate (reduced to 25% of the sampling error, so the favourite stands out more) and randomise which team acts first. They are model frequencies, not calibrated probabilities - the calibration panel in History tracks how often scenario 1 / the top 3 came true.')
+      : (String(vs.method || '').startsWith('v4.5') ? 'Tři scénáře dávají dohromady 100 %, malé číslo je podíl ze všech simulací. Každý ban a pick se losuje z modelu naučeného na skutečných vetech (podíl banů a picků, odehrané mapy, winrate). V testu na 3 337 BO3 si tři scénáře připisovaly 35 % a splnily se v 37 %.' : 'Tři scénáře dávají dohromady 100 %. Vycházejí ze simulací, které k winrate každé mapy přidávají šum (snížený na 25 % chyby vzorku, aby favorit víc vynikl) a náhodně volí, který tým jedná první. Jsou to četnosti v modelu, ne kalibrované pravděpodobnosti - kalibrace v Historii sleduje, jak často se scénář 1 / první trojice splnily.')}</div>`;
 }
 function mapsModelVsMarketHTML(entry, team1, team2) {
   const en = _lang === 'en';
@@ -8342,7 +8391,7 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       lineupFlags: (lineupFlags.t1 || lineupFlags.t2) ? lineupFlags : null,
       prediction: { ...prediction, steps },
       vetoFirst: vetoFirstSideFromData(marketOdds, rankingAdjust, format),
-      vetoLogic: isBO1 ? 'v4.3-BO1' : isBO5 ? 'v4.3-BO5' : 'v4.4-BO3',
+      vetoLogic: isBO1 ? 'v4.3-BO1' : isBO5 ? 'v4.3-BO5' : (matrix && veto45Ready(matrix) ? 'v4.5-BO3' : 'v4.4-BO3'),
       // tagged only while the Win % field still holds exactly what bo3Load filled in (a later HLTV paste clears the tag)
       bo3Auto: window._bo3Summary ? { ...window._bo3Summary, weight: BO3_OLD_WEIGHT, window: '3-6m' } : null,
       hltvOnly: window._bo3Compare || null,
@@ -9506,7 +9555,7 @@ function exportHistory() {
 
   const payload = {
     exported:     new Date().toISOString(),
-    version:      'CS2 Trader Dashboard v4.4 - Veto + Probability',
+    version:      'CS2 Trader Dashboard v4.5 - Veto + Probability',
     total:        all.length,
     vetoSaved:    vetoEntries.length,
     manualSaved:  manualEntries.length,
@@ -10936,7 +10985,7 @@ function migrateVetoOrder() {
 </script>
 
 <footer style="position:relative;z-index:1;border-top:1px solid #1e2540;padding:18px 24px;display:flex;align-items:center;justify-content:space-between">
-  <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:2px" data-i18n="footer-version">CS2 TRADER DASHBOARD · v4.4 - Veto + Probability</div>
+  <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:2px" data-i18n="footer-version">CS2 TRADER DASHBOARD · v4.5 - Veto + Probability</div>
   <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:1px" data-i18n="footer-author">Tomáš Palát</div>
 </footer>
 
