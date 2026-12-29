@@ -714,6 +714,39 @@ player has played less than 5 matches with core
       placeholder="Vložte text z HLTV Analytics summary (Pros/Cons blok) - volitelné"></textarea>
     <div id="analytics-preview" style="font-family:var(--mono);font-size:11px;color:var(--text3);padding:8px 18px 0;min-height:16px"></div>
 </div>
+<!-- ══ v4.6: PAST VETOES (H2H and recent) ══ -->
+<div class="input-block" style="margin-bottom:18px">
+    <div class="input-hd">
+      <div class="input-hd-icon">🔁</div>
+      <div>
+        <div class="input-hd-title" data-i18n="vhist-title">Odehraná veta (H2H a poslední)</div>
+        <div class="input-hd-hint" data-i18n="vhist-hint">BLOK VETA ZE STRÁNKY ODEHRANÉHO ZÁPASU (VOLITELNÉ)</div>
+      </div>
+    </div>
+    <textarea id="veto-hist-data" oninput="renderVetoHistPreview()"
+      data-ph-cs="Nejvíc pomůže vzájemné veto těchto dvou týmů z posledních 30 dní. Starší vzájemná veta nevkládej, predikci zhoršují.
+Potom poslední 3 BO3 každého týmu, nejnovější nahoře. Můžeš vložit víc vet pod sebe, i pro víc zápasů najednou.
+
+1. SAW removed Mirage
+2. BIG removed Nuke
+3. SAW picked Anubis
+4. BIG picked Cache
+5. SAW removed Inferno
+6. BIG removed Ancient
+7. Dust2 was left over"
+      data-ph-en="The most useful one is a veto between these two teams from the last 30 days. Leave out older ones, they make the prediction worse.
+Then the last 3 BO3 of each team, newest first. You can paste several vetoes below each other, even for several matches.
+
+1. SAW removed Mirage
+2. BIG removed Nuke
+3. SAW picked Anubis
+4. BIG picked Cache
+5. SAW removed Inferno
+6. BIG removed Ancient
+7. Dust2 was left over"
+      placeholder="1. SAW removed Mirage ... 7. Dust2 was left over"></textarea>
+    <div id="veto-hist-preview" style="font-family:var(--mono);font-size:11px;color:var(--text3);padding:8px 18px 0;min-height:16px"></div>
+</div>
 </div>
 
 <!-- ══ MARKET ODDS INPUT — multi-bookmaker odds comparison from HLTV ══ -->
@@ -1335,6 +1368,8 @@ const TRANSLATIONS = {
     'ms-ban-hint':    'MAP STATS · TEAM BAN % OF POSSIBILITIES',
     'h2h-title':      'H2H Historie',
     'h2h-hint':       'HLTV HEAD TO HEAD STRÁNKA',
+    'vhist-title': 'Odehraná veta (H2H a poslední)',
+    'vhist-hint':  'BLOK VETA ZE STRÁNKY ODEHRANÉHO ZÁPASU (VOLITELNÉ)',
     'analytics-title': 'Analytics Summary',
     'analytics-hint':  'HLTV ANALYTICS SUMMARY (PROS/CONS SEKCE NA STRÁNCE ZÁPASU)',
     'odds-title':      'Market Odds',
@@ -1435,7 +1470,7 @@ const TRANSLATIONS = {
     'opt-partial':    '⚠ Částečně',
     'opt-wrong':      '❌ Špatně',
     'import-title':   'HLTV Page HTML',
-    'footer-version': 'CS2 TRADER DASHBOARD · v4.5 - Veto + Probability',
+    'footer-version': 'CS2 TRADER DASHBOARD · v4.6 - Veto + Probability',
     'footer-author':  'Tomáš Palát',
     'modal-seq':     '🎯 Predikovaná sekvence veta',
     'modal-compare': '⚖ Predikce vs. Realita',
@@ -1458,7 +1493,7 @@ const TRANSLATIONS = {
   },
   en: {
     'th-was':         'WAS',
-    'footer-version': 'CS2 TRADER DASHBOARD · v4.5 - Veto + Probability',
+    'footer-version': 'CS2 TRADER DASHBOARD · v4.6 - Veto + Probability',
     'footer-author':  'Tomáš Palát',
     'modal-seq':      '🎯 Predicted veto sequence',
     'modal-was':      '⚖️ Veto Accuracy',
@@ -1481,6 +1516,8 @@ const TRANSLATIONS = {
     'ms-ban-hint':    'MAP STATS · TEAM BAN % OF POSSIBILITIES',
     'h2h-title':      'H2H History',
     'h2h-hint':       'HLTV HEAD TO HEAD PAGE',
+    'vhist-title': 'Past vetoes (H2H and recent)',
+    'vhist-hint':  'VETO BLOCK FROM A PLAYED MATCH PAGE (OPTIONAL)',
     'analytics-title': 'Analytics Summary',
     'analytics-hint':  'HLTV ANALYTICS SUMMARY (PROS/CONS SECTION ON MATCH PAGE)',
     'odds-title':      'Market Odds',
@@ -2583,7 +2620,7 @@ function h2hCounts(rec) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  CS2 VETO ENGINE — Production v4.5 - Veto + Probability
+//  CS2 VETO ENGINE — Production v4.6 - Veto + Probability
 //  Pure functions: calcConfidence · classifySignal · mapScore
 //  Pipeline: buildMatrix → simulateVeto → buildReason
 // ═══════════════════════════════════════════════════════════
@@ -2894,6 +2931,9 @@ function runFullAnalysis(skipSave = false) {
 
   // Step 4: Build confidence matrix
   const { matrix, missingLog } = buildMatrix(vetoData.maps, h2hT1Rec, h2hT2Rec, t1name, t2name, lineupFlagT1, lineupFlagT2);
+  window._vetoHistCur = null;
+  try { window._vetoHistCur = vetoHistFor(parseVetoHistory(document.getElementById('veto-hist-data')?.value), t1name, t2name); vetoHistAttach(matrix, window._vetoHistCur); renderVetoHistPreview(); }
+  catch (vhErr) { console.warn('[CS2 Engine] past vetoes:', vhErr); }
   window._bo3Compare = null;
   if (vetoDataHltv) {
     try {
@@ -3026,16 +3066,84 @@ const VETO45_W = [
   [-5.47, 0.47, -3.59, 1.73, 5.98, -2.68, 1.33, 0.70],
   [0.80, 0.63, 3.35, -3.50, -2.76, 1.19, 2.90, -2.00],
   [-1.55, -0.80, -2.64, 1.34, 2.71, -0.94, -1.70, 0.37]];
+// v4.6: past vetoes pasted by the user. Fitted and tested on the same bo3.gg vetoes (test Apr-Sep 2026, starts the weaker team):
+// last 3 vetoes of each team + H2H of the last 30 days, 3,337 BO3: WAS 55.5 -> 58.3%, decider 34.8 -> 36.1%; the 604 with such an H2H:
+// 55.5 -> 62.3 and 32.9 -> 40.1; the H2H veto alone on those: 62.1 and 39.2. H2H older than 60 days made it worse.
+// Each value is how far the team's bans / picks in those vetoes are from its general rates, pulled to 0 by two empty vetoes.
+// Order: [own, opponent] for share, win rate, ban rate, pick rate, recent bans, recent picks, H2H bans, H2H picks.
+const VETO46_W = [
+  [-5.01, 0.50, -3.10, 1.64, 6.17, -2.58, 1.53, 0.80, 2.84, -0.35, 0.15, 0.71, 3.73, 1.10, 1.98, 3.26],
+  [0.52, 0.68, 3.03, -3.45, -2.88, 1.27, 2.89, -2.00, -1.43, 0.34, 1.66, -1.03, -1.01, 0.56, 2.54, -1.55],
+  [-1.42, -0.85, -2.49, 1.35, 2.71, -0.92, -1.81, 0.47, 1.58, -0.28, -1.11, 0.15, 1.12, -0.06, 0.21, 0.65]];
+const VHIST_RECENT = 3;
+// "1. SAW removed Mirage ... 7. Dust2 was left over" (one or more, also without line breaks) -> [{steps:[{team,type,map}],left}], BO3 only
+function parseVetoHistory(raw) {
+  const M = CS2_MAPS.concat(['Train', 'Vertigo']).join('|'), out = [];
+  const re = new RegExp('(\\d)\\.\\s*(?:([^\\n]+?)\\s+(removed|picked)\\s+(' + M + ')|(' + M + ')\\s+was left over)', 'gi');
+  let cur = null, x, bad = 0;
+  const end = () => { if (!cur) return; const t = cur.steps.map(s => s.type[0]).join(''), a = cur.steps.map(s => s.team);
+    if (t === 'rrpprr' && a[0] !== a[1] && a[2] === a[0] && a[3] === a[1] && new Set(a).size === 2) out.push(cur); else bad++; cur = null; };
+  while ((x = re.exec(String(raw || '')))) {
+    if (x[1] === '1') { end(); cur = { steps: [], left: null }; }
+    if (!cur) continue;
+    if (x[5]) { cur.left = x[5]; end(); } else cur.steps.push({ team: x[2].trim(), type: x[3].toLowerCase(), map: canonMap(x[4]) || x[4] });
+  }
+  end(); out.bad = bad;
+  return out;
+}
+// Which pasted vetoes belong to this match: h2h = both teams, rec = the first three of each team in the pasted order.
+function vetoHistFor(list, t1, t2) {
+  const seen = new Set(), H = { h2h: [], t1: [], t2: [] };
+  const sub = (x) => (String(x).toLowerCase().match(/academy|junior|youth|female|women|ladies/) || [''])[0], same = (x, y) => sub(x) === sub(y) && sharpSame(x, y);
+  (list || []).forEach(v => {
+    const key = v.steps.map(s => s.team + s.map).join('|'); if (seen.has(key)) return; seen.add(key);
+    const N = [v.steps[0].team, v.steps[1].team], a = N.find(n => same(n, t1)), b = N.find(n => n !== a && same(n, t2));
+    if (a && b) H.h2h.push({ v, t1: a, t2: b });
+    if (a && H.t1.length < VHIST_RECENT) H.t1.push({ v, t1: a });
+    if (b && H.t2.length < VHIST_RECENT) H.t2.push({ v, t2: b });
+  });
+  return H.t1.length || H.t2.length ? H : null;
+}
+// Adds the counts to the matrix: bans / maps it could ban, picks / maps it could pick, per map and team.
+function vetoHistAttach(matrix, H) {
+  if (!H) return matrix;
+  const count = (rows, t, m) => rows.reduce((c, r) => {
+    let left = true, canBan = false;
+    r.v.steps.forEach(s => {
+      if (s.team === r[t]) { if (s.type === 'removed') { if (left) canBan = true; if (s.map === m) c.b++; } else { if (left) c.pp++; if (s.map === m) c.p++; } }
+      if (s.map === m) left = false;
+    });
+    if (canBan) c.bp++;
+    return c;
+  }, { b: 0, bp: 0, p: 0, pp: 0 });
+  Object.keys(matrix).forEach(m => ['t1', 't2'].forEach(t => { if (matrix[m][t]) { matrix[m][t].vRec = count(H[t], t, m); matrix[m][t].vH2h = count(H.h2h, t, m); } }));
+  return matrix;
+}
+function vetoHasHist(matrix) { return Object.keys(matrix || {}).some(m => matrix[m]?.t1?.vRec); }
+function vetoHistLine(v) { const g = (y, i) => v.steps.filter(s => s.team === v.steps[i].team && s.type === y).map(s => s.map).join(', '), en = _lang === 'en';
+  return [0, 1].map(i => `${v.steps[i].team}: ${en ? 'bans' : 'bany'} ${g('removed', i)}, pick ${g('picked', i)}`).join(' · ') + (v.left ? ` · decider ${v.left}` : ''); }
+function renderVetoHistPreview() {
+  const el = document.getElementById('veto-hist-preview'); if (!el) return;
+  const raw = document.getElementById('veto-hist-data')?.value ?? '', en = _lang === 'en';
+  if (!raw.trim()) { el.textContent = ''; return; }
+  const L = parseVetoHistory(raw); let T = null;
+  try { T = (parseVetoStats(collectVetoInput()) || {}).teams; } catch (e) { T = null; }
+  const H = T ? vetoHistFor(L, T[0], T[1]) : null;
+  el.textContent = (L.length ? '✓ ' : '⚠ ') + (en ? `BO3 vetoes: ${L.length}` : `Rozpoznaná veta BO3: ${L.length}`) + (L.bad ? (en ? `, skipped (BO1, BO5 or incomplete): ${L.bad}` : `, přeskočená (BO1, BO5 nebo neúplná): ${L.bad}`) : '')
+    + (T ? (H ? ` | H2H ${H.h2h.length}, ${T[0]} ${H.t1.length}, ${T[1]} ${H.t2.length}` : (en ? ' | none with these teams' : ' | žádné s těmito týmy')) : '');
+}
 function veto45Ready(matrix) {
   return ['t1', 't2'].every(t => ['fbRaw', 'fpRaw'].every(k => Object.keys(matrix).some(m => (matrix[m]?.[t]?.[k] ?? 0) > 0)));
 }
 function veto45Rates(matrix, m, t, tot) {
   const d = matrix[m]?.[t] || {}, n = d.played ?? 0, sh = (v, c, p) => v == null ? p : ((v / 100) * (c ?? 10) + 2 * p) / ((c ?? 10) + 2);
-  return [n / tot[t], ((d.wrRaw ?? 50) / 100 * n + 2) / (n + 4), sh(d.fbRaw, d.fbN, 0.4), sh(d.fpRaw, d.fpN, 0.2)];
+  const out = [n / tot[t], ((d.wrRaw ?? 50) / 100 * n + 2) / (n + 4), sh(d.fbRaw, d.fbN, 0.4), sh(d.fpRaw, d.fpN, 0.2)];
+  if (d.vRec) [d.vRec, d.vH2h].forEach(c => out.push((c.b - c.bp * out[2]) / (c.bp + 2), (c.p - c.pp * out[3]) / (c.pp + 2)));
+  return out;
 }
 // kind: 0 = first ban, 1 = pick, 2 = second ban
 function veto45Score(matrix, m, team, kind, tot) {
-  const a = veto45Rates(matrix, m, team, tot), b = veto45Rates(matrix, m, team === 't1' ? 't2' : 't1', tot), w = VETO45_W[kind];
+  const a = veto45Rates(matrix, m, team, tot), b = veto45Rates(matrix, m, team === 't1' ? 't2' : 't1', tot), w = (a.length > 4 ? VETO46_W : VETO45_W)[kind];
   return a.reduce((s, x, i) => s + w[2 * i] * x + w[2 * i + 1] * b[i], 0);
 }
 // One random veto from the same model (t1 starts): used for the scenarios.
@@ -4354,11 +4462,12 @@ function dismissSampleBanner() {
 
 function clearAll() {
   try {
-    const ids = ['veto-raw-data', 'veto-win-data', 'veto-pick-data', 'veto-ban-data', 'h2h-raw-data', 'analytics-raw-data', 'odds-raw-data', 'mc-handicap-raw', 'mc-under', 'mc-over', 'mc-s20', 'mc-s21', 'mc-s02', 'mc-s12', 'mc-tt-raw', 'mc-tt1u', 'mc-tt1o', 'mc-tt2u', 'mc-tt2o', 'teamA-logo-url', 'teamB-logo-url'];
+    const ids = ['veto-raw-data', 'veto-win-data', 'veto-pick-data', 'veto-ban-data', 'h2h-raw-data', 'analytics-raw-data', 'veto-hist-data', 'odds-raw-data', 'mc-handicap-raw', 'mc-under', 'mc-over', 'mc-s20', 'mc-s21', 'mc-s02', 'mc-s12', 'mc-tt-raw', 'mc-tt1u', 'mc-tt1o', 'mc-tt2u', 'mc-tt2o', 'teamA-logo-url', 'teamB-logo-url'];
     ids.forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
+    const vhPreview = document.getElementById('veto-hist-preview'); if (vhPreview) vhPreview.textContent = '';
     const preview = document.getElementById('analytics-preview');
     if (preview) preview.innerHTML = '';
     const h2hPreview = document.getElementById('h2h-preview');
@@ -5366,6 +5475,8 @@ function renderVetoScenarios(entry) {
       <div class="vs-line"><b>Decider:</b> ${sc.decider}</div>
       <div class="vs-bar"><i style="width:${Math.min(100, share(sc) * 100).toFixed(0)}%"></i></div>
     </div>`).join('');
+  const esc = (x) => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const vh = entry.vetoHist, vhTxt = vh ? `<div class="vs-line" style="margin:0 0 10px"><b>${en ? 'Past vetoes used' : 'Započítaná odehraná veta'}:</b> H2H ${vh.h2h.length}, ${esc(t1)} ${vh.n1}, ${esc(t2)} ${vh.n2}${vh.h2h.map(v => `<div class="vs-note" style="margin:4px 0 0">H2H: ${esc(vetoHistLine(v))}</div>`).join('')}</div>` : '';
   const pickChips = Object.entries(vs.mapPick || {}).sort((a, b) => b[1] - a[1]).filter(x => x[1] >= 0.01)
     .map(([m, p]) => `<span class="vs-chip">${m} ${pc(p)}</span>`).join('');
   const decChips = Object.entries(vs.mapDecider || {}).sort((a, b) => b[1] - a[1]).filter(x => x[1] >= 0.01)
@@ -5374,6 +5485,7 @@ function renderVetoScenarios(entry) {
   el.innerHTML = `
     <div class="odds-card-title" style="margin:0 0 10px">🎲 ${en ? 'Veto scenarios' : 'Scénáře veta'} · ${vs.runs}× ${en ? 'simulation' : 'simulací'}</div>
     ${entry.vetoFirst && entry.vetoFirst.basis !== 'default' ? `<div class="vs-note" style="margin:-4px 0 10px">${en ? 'Veto starts with' : 'Veto začíná'}: <b>${entry.vetoFirst.side === 't1' ? t1 : t2}</b> (${en ? 'underdog by' : 'outsider podle'} ${entry.vetoFirst.basis === 'odds' ? (en ? 'odds' : 'kurzů') : (en ? 'ranking' : 'rankingu')}, ${en ? 'about 70% of matches' : 'asi 70 % zápasů'})</div>` : ''}
+    ${vhTxt}
     <div class="vs-grid">${cards}</div>
     <div class="vs-note">${en ? 'The 3 scenarios together cover' : 'Tyto 3 scénáře dohromady pokrývají'} ${pc(top3)} ${en ? 'of all simulations; the rest is spread over many rarer scenarios.' : 'všech simulací, zbytek je rozprostřen mezi mnoho vzácnějších scénářů.'}</div>
     <div class="vs-line" style="margin:0 0 6px"><b>${en ? 'Most likely pick pair (order ignored)' : 'Nejpravděpodobnější dvojice picků (bez pořadí)'}:</b> ${pairTxt}</div>
@@ -6534,7 +6646,9 @@ async function anaSharp(m, F) {
 // ── one analysis through the normal pipeline ──
 async function anaAnalyzeOne(m, hl) {
   const set = (id, v) => { const el = document.getElementById(id); if (el) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); } };
+  const pastVetoes = document.getElementById('veto-hist-data')?.value || '';   // pasted for all matches of the scan at once
   clearAll();
+  if (pastVetoes) set('veto-hist-data', pastVetoes);
   await anaSleep(150);
   const fmt = m.bo === 1 ? 'BO1' : m.bo === 5 ? 'BO5' : 'BO3';
   const r = document.querySelector(`input[name="analyze-format"][value="${fmt}"]`);
@@ -8391,7 +8505,8 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       lineupFlags: (lineupFlags.t1 || lineupFlags.t2) ? lineupFlags : null,
       prediction: { ...prediction, steps },
       vetoFirst: vetoFirstSideFromData(marketOdds, rankingAdjust, format),
-      vetoLogic: isBO1 ? 'v4.3-BO1' : isBO5 ? 'v4.3-BO5' : (matrix && veto45Ready(matrix) ? 'v4.5-BO3' : 'v4.4-BO3'),
+      vetoLogic: isBO1 ? 'v4.3-BO1' : isBO5 ? 'v4.3-BO5' : (matrix && veto45Ready(matrix) ? (vetoHasHist(matrix) ? 'v4.6-BO3' : 'v4.5-BO3') : 'v4.4-BO3'),
+      vetoHist: matrix && vetoHasHist(matrix) && window._vetoHistCur ? { h2h: window._vetoHistCur.h2h.slice(0, 3).map(r => r.v), n1: window._vetoHistCur.t1.length, n2: window._vetoHistCur.t2.length } : null,
       // tagged only while the Win % field still holds exactly what bo3Load filled in (a later HLTV paste clears the tag)
       bo3Auto: window._bo3Summary ? { ...window._bo3Summary, weight: BO3_OLD_WEIGHT, window: '3-6m' } : null,
       hltvOnly: window._bo3Compare || null,
@@ -9555,7 +9670,7 @@ function exportHistory() {
 
   const payload = {
     exported:     new Date().toISOString(),
-    version:      'CS2 Trader Dashboard v4.5 - Veto + Probability',
+    version:      'CS2 Trader Dashboard v4.6 - Veto + Probability',
     total:        all.length,
     vetoSaved:    vetoEntries.length,
     manualSaved:  manualEntries.length,
@@ -10985,7 +11100,7 @@ function migrateVetoOrder() {
 </script>
 
 <footer style="position:relative;z-index:1;border-top:1px solid #1e2540;padding:18px 24px;display:flex;align-items:center;justify-content:space-between">
-  <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:2px" data-i18n="footer-version">CS2 TRADER DASHBOARD · v4.5 - Veto + Probability</div>
+  <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:2px" data-i18n="footer-version">CS2 TRADER DASHBOARD · v4.6 - Veto + Probability</div>
   <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:1px" data-i18n="footer-author">Tomáš Palát</div>
 </footer>
 
