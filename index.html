@@ -720,7 +720,7 @@ player has played less than 5 matches with core
       <div class="input-hd-icon">🔁</div>
       <div>
         <div class="input-hd-title" data-i18n="vhist-title">Odehraná veta (H2H a poslední)</div>
-        <div class="input-hd-hint" data-i18n="vhist-hint">BLOK VETA ZE STRÁNKY ODEHRANÉHO ZÁPASU (VOLITELNÉ)</div>
+        <div class="input-hd-hint" data-i18n="vhist-hint">VZÁJEMNÉ VETO DO 30 DNÍ + POSLEDNÍ 3 BO3 TÝMŮ (VOLITELNÉ)</div>
       </div>
     </div>
     <textarea id="veto-hist-data" oninput="renderVetoHistPreview()"
@@ -744,7 +744,16 @@ Then the last 3 BO3 of each team, newest first. You can paste several vetoes bel
 5. SAW removed Inferno
 6. BIG removed Ancient
 7. Dust2 was left over"
-      placeholder="1. SAW removed Mirage ... 7. Dust2 was left over"></textarea>
+      placeholder="Nejvíc pomůže vzájemné veto těchto dvou týmů z posledních 30 dní. Starší vzájemná veta nevkládej, predikci zhoršují.
+Potom poslední 3 BO3 každého týmu, nejnovější nahoře. Můžeš vložit víc vet pod sebe, i pro víc zápasů najednou.
+
+1. SAW removed Mirage
+2. BIG removed Nuke
+3. SAW picked Anubis
+4. BIG picked Cache
+5. SAW removed Inferno
+6. BIG removed Ancient
+7. Dust2 was left over"></textarea>
     <div id="veto-hist-preview" style="font-family:var(--mono);font-size:11px;color:var(--text3);padding:8px 18px 0;min-height:16px"></div>
 </div>
 </div>
@@ -1369,7 +1378,7 @@ const TRANSLATIONS = {
     'h2h-title':      'H2H Historie',
     'h2h-hint':       'HLTV HEAD TO HEAD STRÁNKA',
     'vhist-title': 'Odehraná veta (H2H a poslední)',
-    'vhist-hint':  'BLOK VETA ZE STRÁNKY ODEHRANÉHO ZÁPASU (VOLITELNÉ)',
+    'vhist-hint':  'VZÁJEMNÉ VETO DO 30 DNÍ + POSLEDNÍ 3 BO3 TÝMŮ (VOLITELNÉ)',
     'analytics-title': 'Analytics Summary',
     'analytics-hint':  'HLTV ANALYTICS SUMMARY (PROS/CONS SEKCE NA STRÁNCE ZÁPASU)',
     'odds-title':      'Market Odds',
@@ -1517,7 +1526,7 @@ const TRANSLATIONS = {
     'h2h-title':      'H2H History',
     'h2h-hint':       'HLTV HEAD TO HEAD PAGE',
     'vhist-title': 'Past vetoes (H2H and recent)',
-    'vhist-hint':  'VETO BLOCK FROM A PLAYED MATCH PAGE (OPTIONAL)',
+    'vhist-hint':  'H2H VETO UP TO 30 DAYS OLD + LAST 3 BO3 OF EACH TEAM (OPTIONAL)',
     'analytics-title': 'Analytics Summary',
     'analytics-hint':  'HLTV ANALYTICS SUMMARY (PROS/CONS SECTION ON MATCH PAGE)',
     'odds-title':      'Market Odds',
