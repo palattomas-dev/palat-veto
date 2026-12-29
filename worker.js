@@ -92,7 +92,7 @@ const OP_SPORT_CS2 = 17;
 const OP_ESPORTS = [16, 17, 18, 56, 57, 58, 59, 60, 61, 62, 63, 65, 83];
 // Quota guard (quota is shared with the Dota tool): /odds/ answers only the app itself (same-origin request with the
 // X-Palat-Veto header) and refuses paid calls once OP_FLOOR or fewer calls are left this month.
-const OP_FLOOR = 1;   // temporary (29.12.2026, asked for by Tom): use up the December calls, back to 10 right after
+const OP_FLOOR = 10;
 const OP_HIST_BOOKS = ['pinnacle', 'bet365', '1xbet', 'stake', 'kalshi', 'polymarket', 'ggbet', 'betway', 'unibet', 'betano', 'thunderpick'];
 const OP_SHARP = ['pinnacle', 'polymarket', 'kalshi'];
 const OP_MARKETS = { winner: [171, 171, 172], map1: [1747, 1747, 1748], map2: [1749, 1749, 1750], map3: [1751, 1751, 1752], maps25: [173, 173, 174] };
