@@ -2787,6 +2787,7 @@ function runFullAnalysis(skipSave = false) {
   window._bo3Summary = null;
   window._bo3StrengthCur = null;
   window._bo3RatingCtx = null;
+  window._bo3PlayersCur = null;
   window._vrsCur = null;
   const manualBo3 = window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win;
   if (vetoData && vetoData.teams && !skipSave && !manualBo3 && bo3AutoEnabled()) {
@@ -2803,6 +2804,7 @@ function runFullAnalysis(skipSave = false) {
       const E = window._bo3Enrich;
       window._vrsCur = window._vrs ? { date: window._vrs.date, a: vrsFind(window._vrs, vetoData.teams[0]), b: vrsFind(window._vrs, vetoData.teams[1]) } : null;
       window._bo3RatingCtx = (E.RT && E.s1 && E.s2 && E.s1.id && E.s2.id) ? { RT: E.RT, idA: E.s1.id, idB: E.s2.id } : null;
+      window._bo3PlayersCur = E.pl || null;
       window._bo3StrengthCur = (E.st1 && E.st2) ? { eloA: E.st1.elo, eloB: E.st2.elo, nA: E.st1.n, nB: E.st2.n, rankA: E.st1.rank, rankB: E.st2.rank } : null;
       const stl = window._bo3StrengthCur ? `\n${en ? 'Team rating (bo3.gg, 180 days)' : 'Síla týmů (bo3.gg, 180 dní)'}: ${vetoData.teams[0]} ${Math.round(E.st1.elo)} (${E.st1.n} ${en ? 'matches' : 'zápasů'}${E.st1.rank ? ', #' + E.st1.rank : ''}), ${vetoData.teams[1]} ${Math.round(E.st2.elo)} (${E.st2.n} ${en ? 'matches' : 'zápasů'}${E.st2.rank ? ', #' + E.st2.rank : ''})` : '';
       const rtl = (!E.RT && window._bo3DbOutdated) ? `\n${en ? 'Match database is in the old format: download it again in the bo3.gg card, the rating is not used until then.' : 'Databáze zápasů je ve starém formátu: stáhni ji znovu v kartě bo3.gg, do té doby se hodnocení nepoužije.'}` : window._bo3RatingCtx ? `\n${en ? 'Rating (all bo3.gg matches)' : 'Hodnocení (všechny zápasy bo3.gg)'}: ${vetoData.teams[0]} ${Math.round(E.RT.R[E.s1.id] ?? BO3R.INIT)} (${E.RT.n[E.s1.id] || 0} ${en ? 'maps' : 'map'}), ${vetoData.teams[1]} ${Math.round(E.RT.R[E.s2.id] ?? BO3R.INIT)} (${E.RT.n[E.s2.id] || 0} ${en ? 'maps' : 'map'})` : (E.RT ? '' : `\n${en ? 'Match database not downloaded yet: the rating is not used.' : 'Databáze zápasů ještě není stažená: hodnocení se nepoužije.'}`);
@@ -4505,6 +4507,11 @@ function computeProbAndEdge(entry, confOverrides, formAdjust, oddsT1, oddsT2) {
     if (entry.vrs && entry.vrs.a && entry.vrs.b && fmt === 'BO3') { pRating = 1 / (1 + Math.exp(-(VRS_W_RATING * lr + VRS_W_VRS * vrsDiff(entry.vrs)))); probSource = 'bo3-rating+vrs'; }
     else { pRating = 1 / (1 + Math.exp(-(br.w || BO3R_W) * lr)); probSource = 'bo3-rating'; }
     p1 = Math.min(0.99, Math.max(0.01, pRating + (formAdjust - auto) / 100));
+  } else if (fmt === 'BO3' && smallTeamChance(entry)) {
+    const sm = smallTeamChance(entry), st1s = combineFormSuggestions(entry.h2hDominance?.adjust, entry.analyticsFormSuggest?.adjust);
+    const autoS = combineFormSuggestions(entry.rankingAdjust?.adjust, st1s.value).value;
+    pRating = sm.p; probSource = sm.src;
+    p1 = Math.min(0.99, Math.max(0.01, pRating + (formAdjust - autoS) / 100));
   } else if (fmt === 'BO3' && entry.vrs && entry.vrs.a && entry.vrs.b) {
     const st1v = combineFormSuggestions(entry.h2hDominance?.adjust, entry.analyticsFormSuggest?.adjust);
     const autoV = combineFormSuggestions(entry.rankingAdjust?.adjust, st1v.value).value;
@@ -6053,6 +6060,11 @@ function probRecalc(id) {
     const vrsPart = (vv && state.probSource === 'bo3-rating+vrs') ? ` VRS ${vtxt(vv.a)} vs ${vtxt(vv.b)}.` : '';
     bn.textContent = state.probSource === 'vrs'
       ? `📊 ${en ? 'From Valve Regional Standings' : 'Z Valve Regional Standings'}: ${team1} ${vtxt(vv.a)} (${vv.a.points}) vs ${team2} ${vtxt(vv.b)} (${vv.b.points}) → ${team1} ${fmtPct(state.pRating)}. ${en ? 'The bo3.gg rating is not available for this match. HLTV model' : 'Hodnocení bo3.gg pro tento zápas není k dispozici. Model z HLTV'} ${fmtPct(state.p1Model)}.`
+      : /few|players/.test(String(state.probSource))
+      ? (() => { const P = state.entry.bo3Players || {}, who = (x) => x ? `${x.k}/${x.n}` : '-';
+          return `📊 ${en ? 'Rough estimate, a team has few rated maps' : 'Hrubý odhad, některý tým má málo hodnocených map'} (${brr.nA} / ${brr.nB}). ` + (state.probSource === 'bo3-rating+players'
+            ? (en ? `Mostly from the ratings of the players (rated ${who(P.a)} and ${who(P.b)}).` : `Hlavně z hodnocení hráčů (známých ${who(P.a)} a ${who(P.b)}).`)
+            : state.probSource === 'bo3-rating-few+vrs' ? (en ? 'Team rating and VRS.' : 'Hodnocení týmu a VRS.') : (en ? 'Team rating only.' : 'Jen hodnocení týmu.')) + ` → ${team1} ${fmtPct(state.pRating)}.`; })()
       : String(state.probSource).startsWith('bo3-rating')
       ? `📊 ${en ? 'From the bo3.gg rating (team strength + map offset)' : 'Z hodnocení bo3.gg (síla týmu + korekce mapy)'}${state.probSource === 'bo3-rating+vrs' ? (en ? ' and VRS' : ' a VRS') : ''}: ${brr.maps.map(x => x.map + ' ' + fmtPct(x.p)).join(' · ')}.${vrsPart} → ${team1} ${fmtPct(state.pRating)}. ${en ? 'HLTV model' : 'Model z HLTV'} ${fmtPct(state.p1Model)}. ${state.fmt === 'BO1' ? (en ? 'BO1 backtest (379 matches, Oct-Dec): hit 64%, log loss 0.641. The map is the predicted one; if the veto ends elsewhere the number changes.' : 'Backtest BO1 (379 zápasů, říjen až prosinec): trefa 64 %, log loss 0,641. Mapa je ta predikovaná; když veto skončí jinde, číslo se změní.') : (en ? 'Backtest: hit 56.9% -> 61.0% (445-462 matches). H2H, form and ranking suggestions are not added: out of sample they made it worse.' : 'Backtest: trefa 56,9 % -> 61,0 % (445-462 zápasů). Návrhy z H2H, formy a rankingu se nepřičítají: mimo vzorek výsledek zhoršovaly.')}${state.implied && state.fmt !== 'BO1' ? (en ? ` vs market: betting the side where the rating was 5+ pp above the market returned ${'+'}12% on 162 past matches, 95% interval -12 to +35%: not proven, the market was more accurate overall.` : ` Proti trhu: sázky na stranu, kde bylo hodnocení o 5+ pb nad trhem, daly na 162 minulých zápasech ${'+'}12 %, 95% interval -12 až +35 %: neprokázané, trh byl celkově přesnější.`) : ''}`
       : state.bo3Applied
@@ -6638,7 +6650,8 @@ function anaCompute(m, e, flipE, sh, source, hl) {
   const o = (p) => (p == null || !isFinite(p)) ? null : (flipE ? 1 - p : p);
   const s = e.snapshot || {};
   // exactly 50 % from the map model means there was nothing to compute from: no estimate instead of a fake 50 %
-  const noModel = s.p1 === 0.5 && (!s.probSource || s.probSource === 'model');
+  // and without HLTV the map stats of a team with a few maps are close to a coin: "no data" instead of a number that looks like one
+  const noModel = (!s.probSource || s.probSource === 'model') && (s.p1 === 0.5 || source === 'bo3');
   const pA = noModel ? null : o(s.p1);
   const fmt = m.bo === 1 ? 'BO1' : m.bo === 5 ? 'BO5' : 'BO3';
   const mk = (sh && sh.markets) || {}, fl = sh && sh.flip;
@@ -6657,7 +6670,7 @@ function anaCompute(m, e, flipE, sh, source, hl) {
     const R = e.bo3Rating;
     let base = null;
     const pv = (x) => x == null ? null : (x.p1 != null ? x.p1 : x.p);
-    if (R && R.ok && Array.isArray(R.maps) && R.maps.length >= 3) base = R.maps.slice(0, 3).map(x => o(pv(x)));
+    if (R && (R.ok || /few|players/.test(String(s.probSource))) && Array.isArray(R.maps) && R.maps.length >= 3) base = R.maps.slice(0, 3).map(x => o(pv(x)));
     else if (Array.isArray(s.maps) && s.maps.length >= 2) base = [o(s.maps[0].p1), o(s.maps[1].p1), o(s.pDecider != null ? s.pDecider : 0.5)];
     if (!base || base.some(x => x == null || !isFinite(x))) base = [pA, pA, pA];
     let d = 0;
@@ -6710,6 +6723,14 @@ function anaCompute(m, e, flipE, sh, source, hl) {
     add(`cs:${k}`, CS, k, odd, fo, mo, fo != null ? derived : modelOnly);
   }
   rows.forEach(r => { r.ev = r.fair != null ? r.odd * r.fair - 1 : null; r.evm = r.model != null ? r.odd * r.model - 1 : null; });
+  // is Tipsport above the best price of all compared bookmakers? (5 or more of them)
+  const aboveAll = [];
+  const TOPK = { w: 'winner', m1: 'map1', m2: 'map2', m3: 'map3' };
+  rows.forEach(r => {
+    const [k, sd] = r.key.split(':'), q = mk[TOPK[k]]; if (!q || !(q.n >= 5) || !/^[ab]$/.test(sd || '')) return;
+    r.other = (sd === 'a') === !fl ? q.best1 : q.best2; r.on = q.n;
+    if (r.other > 1 && r.odd > r.other) { r.above = true; aboveAll.push(r.key); }
+  });
   // vig-free chance from the Tipsport prices themselves: only for ordering by probability when the market has no price
   const grp = (k) => k.startsWith('cs:') ? 'cs' : k.replace(/:[^:]+$/, ''), sums = {};
   rows.forEach(r => { const g = grp(r.key); (sums[g] = sums[g] || { n: 0, s: 0 }).n++; sums[g].s += 1 / r.odd; });
@@ -6720,7 +6741,12 @@ function anaCompute(m, e, flipE, sh, source, hl) {
   const bestEvm = rows.filter(r => r.evm != null).sort((a, b) => b.evm - a.evm)[0] || null;
   const warn = [];
   if (source === 'bo3') warn.push(en ? 'No HLTV data: map stats from bo3.gg (no H2H, no HLTV form).' : 'Bez dat z HLTV: mapy z bo3.gg (bez H2H a formy z HLTV).');
-  if (e.bo3Rating && !e.bo3Rating.ok) warn.push(en ? `bo3.gg rating not used (few maps: ${e.bo3Rating.nA ?? '?'} / ${e.bo3Rating.nB ?? '?'}), win chance from map stats only.` : `Hodnocení bo3.gg nepoužito (málo map: ${e.bo3Rating.nA ?? '?'} / ${e.bo3Rating.nB ?? '?'}), šance jen z map statistik.`);
+  if (e.bo3Rating && !e.bo3Rating.ok) {
+    const nn = `${e.bo3Rating.nA ?? '?'} / ${e.bo3Rating.nB ?? '?'}`, P = e.bo3Players || {}, who = (x) => x ? `${x.k}/${x.n}` : '-', src = String(s.probSource);
+    if (src === 'bo3-rating+players') warn.push(en ? `Few rated maps (${nn}): rough estimate, mostly from the ratings of the players (rated ${who(P.a)} and ${who(P.b)}).` : `Málo hodnocených map (${nn}): hrubý odhad, hlavně z hodnocení hráčů (známých ${who(P.a)} a ${who(P.b)}).`);
+    else if (/few/.test(src)) warn.push(en ? `Few rated maps (${nn}): rough estimate from the team rating${/vrs/.test(src) ? ' and VRS' : ''}.` : `Málo hodnocených map (${nn}): hrubý odhad z hodnocení týmu${/vrs/.test(src) ? ' a VRS' : ''}.`);
+    else warn.push(en ? `Too few rated maps (${nn}) and too few known players.` : `Málo hodnocených map (${nn}) a málo známých hráčů.`);
+  }
   if (sh && sh.err) warn.push(sh.err);
   if (noModel) warn.push(en ? 'Not enough map data for the model, so there is no model estimate.' : 'Model nemá dost dat o mapách, proto je zápas bez odhadu modelu.');
   if (pA != null && fp('w') != null && Math.abs(pA - fp('w')) >= 0.12) warn.push(en ? `Model and market differ by ${Math.round(Math.abs(pA - fp('w')) * 100)} pp: check roster changes and form.` : `Model a trh se liší o ${Math.round(Math.abs(pA - fp('w')) * 100)} p. b.: ověř změny sestav a formu.`);
@@ -6739,7 +6765,7 @@ function anaCompute(m, e, flipE, sh, source, hl) {
     id: m.id, a: m.a, b: m.b, t: m.t, when: isFinite(tm) ? tm.toLocaleString(en ? 'en-GB' : 'cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '',
     c: m.c, fmt, source, entryId: e.id, team1: e.team1, team2: e.team2, flipE: !!flipE,
     margin: 1 / m.w[0] + 1 / m.w[1] - 1, pMarket: fp('w'), mSrc: MX.w ? MX.w.src : null, pModel: pA, probSource: s.probSource || null,
-    veto, rows, top3, bestEv, bestEvm, warn: warn.slice(0, 8)
+    veto, rows, top3, bestEv, bestEvm, over: aboveAll, warn: warn.slice(0, 8)
   };
 }
 
@@ -7524,7 +7550,7 @@ function anaRender() {
       const v = r.veto || {};
       const head = `<tr>${th(en ? 'Market' : 'Trh')}${th(en ? 'Bet' : 'Sázka')}${th('Tipsport')}${th('1/' + (en ? 'odds' : 'kurz'))}${th(en ? 'Fair (market)' : 'Férově (trh)')}${th('Model')}${th(en ? 'EV market' : 'EV trh')}${th('EV model')}${th(en ? 'Fair price' : 'Férová cena')}</tr>`;
       const ms = anaMapTable(r, HE[r.entryId], th, td, tbl);
-      const mr = (r.rows || []).map(x => `<tr>${td(E(anaTr(x.mk)))}${td(E(anaTr(x.sel)))}${td(x.odd.toFixed(2))}${td(anaPct(1 / x.odd))}${td(anaPct(x.fair))}${td(anaPct(x.model))}${td(`<span style="color:${anaEvCol(x.ev)}">${anaEvTxt(x.ev)}</span>`)}${td(`<span style="color:${anaEvCol(x.evm)}">${anaEvTxt(x.evm)}</span>`)}${td(small(E(anaTr(x.how))))}</tr>`).join('');
+      const mr = (r.rows || []).map(x => `<tr>${td(E(anaTr(x.mk)))}${td(E(anaTr(x.sel)))}${td(x.odd.toFixed(2) + (x.above ? `<br>${small((en ? 'others up to ' : 'jinde nejvýš ') + x.other.toFixed(2), 'var(--green)')}` : ''))}${td(anaPct(1 / x.odd))}${td(anaPct(x.fair))}${td(anaPct(x.model))}${td(`<span style="color:${anaEvCol(x.ev)}">${anaEvTxt(x.ev)}</span>`)}${td(`<span style="color:${anaEvCol(x.evm)}">${anaEvTxt(x.evm)}</span>`)}${td(small(E(anaTr(x.how))))}</tr>`).join('');
       const vt = r.fmt === 'BO1' ? E(v.m1 || '-') : `1. ${E(v.m1 || '-')} (${E(v.by1 || '')}), 2. ${E(v.m2 || '-')} (${E(v.by2 || '')}), decider ${E(v.dec || '-')}`;
       return `<div style="font-family:var(--mono);font-size:11px;color:var(--text2);margin:2px 0 8px;line-height:1.7">Veto: ${vt}<br>${en ? 'Tipsport margin' : 'Marže Tipsportu'}: ${anaPct(r.margin)} · ${en ? 'history id' : 'ID v historii'} ${E(r.entryId)}${(r.warn || []).map(w => `<br><span style="color:var(--yellow)">⚠ ${E(anaTr(w))}</span>`).join('')}</div>${ms}${tbl(head + mr)}`;
     };
@@ -7541,7 +7567,7 @@ function anaRender() {
         ${td(`${m.w[0].toFixed(2)} / ${m.w[1].toFixed(2)}`, 'white-space:nowrap')}
         ${td(ok ? (r.pMarket != null ? `${anaPct(r.pMarket)}<br>${small(E(anaTr(r.mSrc)))}` : small(E(anaTr((r.warn || []).find(w => /OddsPapi/.test(w)) || (en ? 'no market price' : 'bez ceny trhu'))))) : r ? `<span style="color:var(--yellow)">${E(anaTr(r.err))}</span>` : small(en ? 'not scanned yet' : 'zatím bez skenu'))}
         ${td(ok && r.pModel == null ? small(en ? 'no data' : 'bez dat') : ok ? `${anaPct(r.pModel)}${diff != null ? `<br>${small((diff >= 0 ? '+' : '') + (diff * 100).toFixed(1) + (en ? ' pp vs market' : ' p. b. proti trhu'), Math.abs(diff) >= 0.08 ? 'var(--yellow)' : 'var(--text3)')}` : ''}` : '-')}
-        ${td(ok ? evTxt(r.bestEv) + (old ? '<br>' + small((en ? 'scan with the odds from ' : 'sken s kurzy z ') + dt(r.tipAt), 'var(--yellow)') : '') : '-')}
+        ${td(ok ? evTxt(r.bestEv) + (r.over && r.over.length ? `<br><span title="${en ? 'Tipsport pays more than every compared bookmaker. It can also mean that it knows less, or that the others know more.' : 'Tipsport platí víc než všechny srovnávané sázkovky. Může to znamenat i to, že ostatní vědí víc.'}">${small((en ? '▲ above all others: ' : '▲ nad všemi ostatními: ') + r.over.length, 'var(--green)')}</span>` : '') + (old ? '<br>' + small((en ? 'scan with the odds from ' : 'sken s kurzy z ') + dt(r.tipAt), 'var(--yellow)') : '') : '-')}
         ${td(ok ? anaVetoCell(r, HE[r.entryId], small) : '-', 'white-space:nowrap')}
         ${td(`${small(srcTxt)}<br><span title="${en ? 'loaded markets: ' : 'načtené trhy: '}${E(anaMarketList(m, en))}">${small((en ? 'score ' : 'skóre ') + anaCsCell(m, en))}</span>${ok ? `<br><a href="#" style="font-size:10px;color:var(--accent,#3d6fff);text-decoration:none" onclick="event.preventDefault();anaOpenRow('${E(m.id)}')"><span id="ana-arr-${E(m.id)}">${open ? '▾' : '▸'}</span> ${en ? 'all markets' : 'všechny trhy'}</a>` : ''}`, 'white-space:nowrap')}</tr>`;
       if (ok) x += `<tr id="ana-det-${E(m.id)}" style="display:${open ? '' : 'none'}"><td colspan="${COLS}" style="padding:8px 12px 14px;border-bottom:1px solid var(--brd2);background:rgba(61,111,255,.05)">${detail(r)}</td></tr>`;
@@ -8323,6 +8349,7 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
       bo3Strength: window._bo3StrengthCur ? { ...window._bo3StrengthCur } : null,
       vrs: window._vrsCur ? { ...window._vrsCur } : null,
       bo3Rating: window._bo3RatingCtx ? bo3RatingPredict(window._bo3RatingCtx.RT, window._bo3RatingCtx.idA, window._bo3RatingCtx.idB, prediction, format) : null,
+      bo3Players: window._bo3PlayersCur ? { ...window._bo3PlayersCur } : null,
       dataSource: (window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win) ? { t1: window._bo3Source.t1, t2: window._bo3Source.t2, months: window._bo3Source.months, at: window._bo3Source.at } : null,
       reasons:   reasons || [],
       actual:    null,
@@ -10583,6 +10610,35 @@ async function bo3Sync(opts = {}) {
 // rating + VRS 0.664. Weights below are the full-sample fit (rating 0.37 +- 0.12, VRS 0.25 +- 0.09; VRS alone 0.39).
 // Teams not in the list count as 900 points. VRS added nothing on top of the market.
 const VRS_W_RATING = 0.42, VRS_W_VRS = 0.23,   /* refit after the map-winner fix: 0.42 +- 0.13, 0.23 +- 0.10, log loss 0.664 */ VRS_W_ALONE = 0.39, VRS_FLOOR = 900;
+// ── small teams (29.12.2026): a team with fewer than 15 rated maps ──
+// Backtest on BO3 with such a team, first half to fit and second half to test (log loss, lower is better, coin 0.693):
+// 3+ rated players on both sides (878): team rating 0.642, team + players 0.602. Both in VRS (922): VRS alone 0.651, rating + VRS
+// 0.618. Otherwise (2,692) the team rating alone 0.637. Weights = fit on all of them. The map stats alone are close to a coin.
+const SMALL = { TEAM: 0.28, PLAYERS: 0.98, MIN_PLAYERS: 3, V_TEAM: 0.58, V_VRS: 0.26, ALONE: 0.75, ALONE_MAPS: 5 };
+const PLAYERS_URL = 'https://raw.githubusercontent.com/palattomas-dev/palat-veto/main/data/player_ratings.json';
+function smallTeamChance(entry) {
+  const br = entry && entry.bo3Rating;
+  if (!br || br.ok || !(br.pRaw > 0 && br.pRaw < 1)) return null;
+  const lr = Math.log(br.pRaw / (1 - br.pRaw)), pl = entry.bo3Players, sg = (z) => 1 / (1 + Math.exp(-z));
+  if (pl && pl.a && pl.b && pl.a.k >= SMALL.MIN_PLAYERS && pl.b.k >= SMALL.MIN_PLAYERS) return { p: sg(SMALL.TEAM * lr + SMALL.PLAYERS * (pl.a.r - pl.b.r)), src: 'bo3-rating+players' };
+  if (entry.vrs && entry.vrs.a && entry.vrs.b) return { p: sg(SMALL.V_TEAM * lr + SMALL.V_VRS * vrsDiff(entry.vrs)), src: 'bo3-rating-few+vrs' };
+  if (Math.min(br.nA || 0, br.nB || 0) >= SMALL.ALONE_MAPS) return { p: sg(SMALL.ALONE * lr), src: 'bo3-rating-few' };
+  return null;
+}
+async function playersLoad() {
+  if (window._plr && Date.now() - window._plr.at < 6 * 3600e3) return window._plr.d;
+  try { const r = await fetch(PLAYERS_URL, { cache: 'no-cache' }); if (r.ok) window._plr = { at: Date.now(), d: await r.json() }; } catch (e) { console.warn('player ratings', e); }
+  return window._plr ? window._plr.d : null;
+}
+// current squad from bo3.gg: k = players with a rating, n = size of the squad, r = their mean rating
+async function bo3Squad(slug, D) {
+  if (!slug || !D || !D.p) return null;
+  try {
+    const j = await bo3Get('team/' + slug), L = Array.isArray(j.players) ? j.players : [];
+    const K = L.map(x => D.p[String(x.id)]).filter(Boolean);
+    return { n: L.length, k: K.length, r: K.length ? Math.round(K.reduce((a, x) => a + x[1], 0) / K.length * 1e3) / 1e3 : 0, names: K.map(x => `${x[0]} (${x[2]})`) };
+  } catch (e) { return null; }
+}
 async function vrsLoad() {
   if (window._vrs) return window._vrs;
   try { const r = await fetch('/vrs.json', { cache: 'no-cache' }); if (r.ok) window._vrs = await r.json(); } catch (e) {}
@@ -10721,9 +10777,14 @@ async function bo3PrefetchAndRerun(vd, key) {
       if (window._bo3DbOutdated) bo3DbStatusRefresh();
     } catch (eR) { console.warn('[CS2 Engine] bo3 ratings:', eR); }
     try { await vrsLoad(); } catch (eV) {}
+    // the squads are needed only when a team has too few rated maps
+    let pl = null;
+    if (RT && s1.id && s2.id && Math.min(RT.n[s1.id] || 0, RT.n[s2.id] || 0) < BO3R.MIN_MAPS) {
+      try { pl = await Promise.race([playersLoad().then(async D => ({ a: await bo3Squad(s1.slug, D), b: await bo3Squad(s2.slug, D) })), timeout]); } catch (eP) { console.warn('[CS2 Engine] bo3 squads:', eP); }
+    }
     let st1 = null, st2 = null;
     try { [st1, st2] = await Promise.race([Promise.all([bo3Strength(s1), bo3Strength(s2)]), timeout]); } catch (e2) { console.warn('[CS2 Engine] bo3 strength:', e2); }
-    window._bo3Enrich = { key, ok: true, s1, s2, st1, st2, RT };
+    window._bo3Enrich = { key, ok: true, s1, s2, st1, st2, RT, pl };
   } catch (e) {
     window._bo3Enrich = { key, ok: false, err: e.message };
   }

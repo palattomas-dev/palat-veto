@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 node --check bm/tipsport.js; node --check bm/hltv.js
 node tests/syntax.js
 node tests/worker.mjs
+python3 -m py_compile scripts/player_ratings.py
 python3 -m http.server 8123 >/dev/null 2>&1 & S=$!
 trap 'kill $S 2>/dev/null' EXIT
 sleep 1

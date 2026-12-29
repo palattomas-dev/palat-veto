@@ -8,6 +8,7 @@ on:
     paths:
       - "scripts/fetch_bo3.py"
       - "scripts/build_vrs.py"
+      - "scripts/player_ratings.py"
       - ".github/workflows/bo3-data.yml"
 permissions:
   contents: write
@@ -25,6 +26,8 @@ jobs:
           python-version: "3.12"
       - name: Fetch matches and lineups from bo3.gg
         run: python scripts/fetch_bo3.py
+      - name: Player ratings for small teams
+        run: python scripts/player_ratings.py || echo "player ratings failed"
       - name: Update Valve Regional Standings (vrs.json)
         run: python scripts/build_vrs.py || echo "vrs update failed"
       - name: Commit vrs.json (deploys the app)
