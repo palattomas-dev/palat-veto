@@ -21,7 +21,7 @@
 <meta property="og:title" content="CS2 Veto Predictor">
 <meta property="og:description" content="CS2 veto simulation, match win probability and edge vs market, with calibration history - built for esports trading and data analytics.">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://palat-veto.netlify.app/">
+<meta property="og:url" content="https://palat-veto.palat-tomas.workers.dev/">
 <meta property="og:image" content="https://palat-veto.netlify.app/og-image.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -1479,7 +1479,7 @@ const TRANSLATIONS = {
     'opt-partial':    '⚠ Částečně',
     'opt-wrong':      '❌ Špatně',
     'import-title':   'HLTV Page HTML',
-    'footer-version': 'CS2 TRADER DASHBOARD · v4.6 - Veto + Probability',
+    'footer-version': 'CS2 TRADER DASHBOARD · v4.6.1 - Veto + Probability',
     'footer-author':  'Tomáš Palát',
     'modal-seq':     '🎯 Predikovaná sekvence veta',
     'modal-compare': '⚖ Predikce vs. Realita',
@@ -1502,7 +1502,7 @@ const TRANSLATIONS = {
   },
   en: {
     'th-was':         'WAS',
-    'footer-version': 'CS2 TRADER DASHBOARD · v4.6 - Veto + Probability',
+    'footer-version': 'CS2 TRADER DASHBOARD · v4.6.1 - Veto + Probability',
     'footer-author':  'Tomáš Palát',
     'modal-seq':      '🎯 Predicted veto sequence',
     'modal-was':      '⚖️ Veto Accuracy',
@@ -2556,19 +2556,39 @@ function computeH2HSeriesSummary(entries) {
  * appropriately uncertain) suggestion even without a comparable number for
  * the opponent.
  */
+// Which pasted name belongs to which of the two teams. Both are decided together, so two teams that start the same
+// (The MongolZ - The Huns) never get one block. 4 = the same text, 3 = the same after clean-up, 2 = one contains the
+// other, 1 = the first four letters agree. A name that fits the other team as well or better is left out.
+function teamNameScore(a, b) {
+  const x = String(a || '').trim().toLowerCase(), y = String(b || '').trim().toLowerCase();
+  if (!x || !y) return 0;
+  if (x === y) return 4;
+  if (sharpNorm(x) && sharpNorm(x) === sharpNorm(y)) return 3;
+  if (sharpSame(x, y)) return 2;
+  return Math.min(x.length, y.length) >= 3 && (x.includes(y.slice(0, 4)) || y.includes(x.slice(0, 4))) ? 1 : 0;
+}
+function pairTeamKeys(keys, t1name, t2name) {
+  const S = keys.map(k => [teamNameScore(k, t1name), teamNameScore(k, t2name)]);
+  let best = [null, null, 0];
+  for (let i = -1; i < keys.length; i++) for (let j = -1; j < keys.length; j++) {
+    if (i >= 0 && (i === j || S[i][0] <= S[i][1])) continue;
+    if (j >= 0 && S[j][1] <= S[j][0]) continue;
+    const v = (i >= 0 ? S[i][0] : 0) + (j >= 0 ? S[j][1] : 0);
+    if (v > best[2]) best = [i >= 0 ? keys[i] : null, j >= 0 ? keys[j] : null, v];
+  }
+  return best.slice(0, 2);
+}
+// is the first team of the pasted H2H block our team 1?
+function h2hFirstIsT1(a, b, t1name, t2name) {
+  return teamNameScore(a, t1name) + teamNameScore(b, t2name) >= teamNameScore(a, t2name) + teamNameScore(b, t1name);
+}
+
 function computeAnalyticsFormSuggest(teams, t1name, t2name) {
   if (!teams) return null;
 
-  const fuzzyFind = (name) => {
-    const key = Object.keys(teams).find(k =>
-      k.toLowerCase().includes(name.toLowerCase().slice(0, 4)) ||
-      name.toLowerCase().includes(k.toLowerCase().slice(0, 4))
-    );
-    return key ? teams[key] : null;
-  };
-
-  const form1 = fuzzyFind(t1name)?.recentForm ?? null;
-  const form2 = fuzzyFind(t2name)?.recentForm ?? null;
+  const [k1, k2] = pairTeamKeys(Object.keys(teams), t1name, t2name);
+  const form1 = (k1 && teams[k1].recentForm) || null;
+  const form2 = (k2 && teams[k2].recentForm) || null;
   if (!form1 && !form2) return null;
 
   const wr1 = form1 ? form1.wins / form1.total : 0.5;
@@ -2629,7 +2649,7 @@ function h2hCounts(rec) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  CS2 VETO ENGINE — Production v4.6 - Veto + Probability
+//  CS2 VETO ENGINE — Production v4.6.1 - Veto + Probability
 //  Pure functions: calcConfidence · classifySignal · mapScore
 //  Pipeline: buildMatrix → simulateVeto → buildReason
 // ═══════════════════════════════════════════════════════════
@@ -2837,6 +2857,7 @@ function runFullAnalysis(skipSave = false) {
   window._vrsCur = null;
   const manualBo3 = window._bo3Source && (document.getElementById('veto-win-data')?.value || '') === window._bo3Source.win;
   if (vetoData && vetoData.teams && !skipSave && !manualBo3 && bo3AutoEnabled()) {
+    bo3NamesGuard(vetoData.teams);
     const key = bo3EnrichKey(vetoData);
     if (!window._bo3Enrich || window._bo3Enrich.key !== key) {
       if (!window._bo3Busy) bo3PrefetchAndRerun(vetoData, key);
@@ -2891,24 +2912,16 @@ function runFullAnalysis(skipSave = false) {
   }
 
   // Step 2: Resolve team names
-  const t1name = vetoData.teams[0] ?? h2hData?.teamA ?? 'Team A';
-  const t2name = vetoData.teams[1] ?? h2hData?.teamB ?? 'Team B';
+  const t1name = noTags(vetoData.teams[0] ?? h2hData?.teamA ?? 'Team A');
+  const t2name = noTags(vetoData.teams[1] ?? h2hData?.teamB ?? 'Team B');
 
-  // Match Analytics Summary team blocks to t1/t2 by fuzzy name comparison
-  // (same approach as H2H team resolution below) — the pasted block's team
-  // names should match the veto stats team names closely, but not always
-  // exactly (abbreviations, punctuation).
+  // Match Analytics Summary team blocks to t1/t2 by name (pairTeamKeys): the pasted names are close to
+  // the veto stats names, but not always the same (abbreviations, punctuation).
   let lineupFlagT1 = null, lineupFlagT2 = null;
   if (analyticsData?.teams) {
-    const fuzzyFind = (name) => {
-      const key = Object.keys(analyticsData.teams).find(k =>
-        k.toLowerCase().includes(name.toLowerCase().slice(0, 4)) ||
-        name.toLowerCase().includes(k.toLowerCase().slice(0, 4))
-      );
-      return key ? analyticsData.teams[key] : null;
-    };
-    lineupFlagT1 = fuzzyFind(t1name);
-    lineupFlagT2 = fuzzyFind(t2name);
+    const [k1, k2] = pairTeamKeys(Object.keys(analyticsData.teams), t1name, t2name);
+    lineupFlagT1 = k1 ? analyticsData.teams[k1] : null;
+    lineupFlagT2 = k2 ? analyticsData.teams[k2] : null;
   }
 
   // Recent-form suggestion from Analytics Summary ("won N out of last M
@@ -2927,9 +2940,7 @@ function runFullAnalysis(skipSave = false) {
 
   // Step 3: Build H2H map records
   const h2hEntries  = h2hData?.entries ?? [];
-  const t1isA = !h2hData
-    || h2hData.teamA.toLowerCase().includes(t1name.toLowerCase().slice(0, 4))
-    || t1name.toLowerCase().includes((h2hData.teamA ?? '').toLowerCase().slice(0, 4));
+  const t1isA = !h2hData || h2hFirstIsT1(h2hData.teamA, h2hData.teamB, t1name, t2name);
   const h2hT1Rec = computeH2HMapRecord(h2hEntries, t1isA);
   const h2hT2Rec = computeH2HMapRecord(h2hEntries, !t1isA);
 
@@ -3534,17 +3545,10 @@ function renderAll({ matrix, t1name, t2name, vetoData, h2hData, h2hEntries, veto
   // Ranking suffix for team names — reads each team's own rank independently
   // from analyticsData.teams (not from rankingAdjust, which is null whenever
   // EITHER side is Unranked — here we still want to show team A's real rank
-  // even if team B has none). Same fuzzy-match convention used elsewhere.
-  const fuzzyRankFind = (name) => {
-    if (!analyticsData?.teams) return null;
-    const key = Object.keys(analyticsData.teams).find(k =>
-      k.toLowerCase().includes(name.toLowerCase().slice(0, 4)) ||
-      name.toLowerCase().includes(k.toLowerCase().slice(0, 4))
-    );
-    return key ? analyticsData.teams[key]?.ranking : null;
-  };
-  const rankSuffix = (name) => {
-    const rk = fuzzyRankFind(name);
+  // even if team B has none). Same name matching as everywhere (pairTeamKeys).
+  const rankKeys = analyticsData?.teams ? pairTeamKeys(Object.keys(analyticsData.teams), t1name, t2name) : [null, null];
+  const rankSuffix = (side) => {
+    const rk = rankKeys[side] ? analyticsData.teams[rankKeys[side]].ranking : null;
     if (!rk) return '';
     return rk.rank == null
       ? ` <span class="rank-tag">(${_lang === 'en' ? 'Unranked' : 'bez rankingu'})</span>`
@@ -3552,12 +3556,12 @@ function renderAll({ matrix, t1name, t2name, vetoData, h2hData, h2hEntries, veto
   };
 
   document.getElementById('matchup-bar').innerHTML = `
-    <div class="team-name-big t1">${t1name}${rankSuffix(t1name)}</div>
+    <div class="team-name-big t1">${t1name}${rankSuffix(0)}</div>
     <div class="matchup-center">
       <div class="vs-txt">VS</div>
-      <div class="matchup-sub">${Object.keys(matrix).length} MAP · BO3 · ${totalH2H}</div>
+      <div class="matchup-sub">${Object.keys(matrix).length} MAP · ${document.querySelector('input[name="analyze-format"]:checked')?.value ?? 'BO3'} · ${totalH2H}</div>
     </div>
-    <div class="team-name-big t2">${t2name}${rankSuffix(t2name)}</div>
+    <div class="team-name-big t2">${t2name}${rankSuffix(1)}</div>
   `;
   const warnings = [];
 
@@ -4489,11 +4493,14 @@ function clearAll() {
     if (result) result.classList.remove('visible');
     const probPanel = document.getElementById('prob-panel');
     if (probPanel) probPanel.innerHTML = '';
-    ['match-date', 'match-time', 'match-start-raw', 'tip-raw'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    // names in the bo3.gg card belong to one match: left there, the next analysis would take data of other teams
+    ['bo3-t1', 'bo3-t2', 'match-date', 'match-time', 'match-start-raw', 'tip-raw'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
     { const tp = document.getElementById('tip-preview'); if (tp) tp.innerHTML = ''; _tipOddsFilled = false; }
     try { matchStartHint(); } catch (msErr) { /* status not ready */ }
     ['maps-panel', 'veto-scen'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
     try { showResTab('veto'); } catch (tabErr) { /* tabs not ready */ }
+    { const ms = document.getElementById('mc-state'); if (ms) ms.value = 'pre'; _ttNames = [null, null]; }
+    window._bo3NamesFor = null;
     window._probEntry = null;
     const err = document.getElementById('global-error');
     if (err) err.style.display = 'none';
@@ -4505,6 +4512,111 @@ function clearAll() {
   }
 }
 const VETO_HIST_KEY = 'vetoHistory';
+
+// ── history storage ──────────────────────────────────────────────────────────────────────────────
+// localStorage holds about 5.2 million characters and one analysis takes 4-7 thousand. The newest 100-199 records stay
+// as plain JSON under VETO_HIST_KEY, older ones are packed in blocks of 100 under vetoHistory_z0 (the oldest), z1, ...
+// Always read with histGet() and write with histPut(): the plain key alone is not the whole history.
+// lz-string 1.5.0, (c) 2013 Pieroxy, MIT licence
+var LZString=function(){var r=String.fromCharCode,o="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=",n="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-$",e={};function t(r,o){if(!e[r]){e[r]={};for(var n=0;n<r.length;n++)e[r][r.charAt(n)]=n}return e[r][o]}var i={compressToBase64:function(r){if(null==r)return"";var n=i._compress(r,6,function(r){return o.charAt(r)});switch(n.length%4){default:case 0:return n;case 1:return n+"===";case 2:return n+"==";case 3:return n+"="}},decompressFromBase64:function(r){return null==r?"":""==r?null:i._decompress(r.length,32,function(n){return t(o,r.charAt(n))})},compressToUTF16:function(o){return null==o?"":i._compress(o,15,function(o){return r(o+32)})+" "},decompressFromUTF16:function(r){return null==r?"":""==r?null:i._decompress(r.length,16384,function(o){return r.charCodeAt(o)-32})},compressToUint8Array:function(r){for(var o=i.compress(r),n=new Uint8Array(2*o.length),e=0,t=o.length;e<t;e++){var s=o.charCodeAt(e);n[2*e]=s>>>8,n[2*e+1]=s%256}return n},decompressFromUint8Array:function(o){if(null==o)return i.decompress(o);for(var n=new Array(o.length/2),e=0,t=n.length;e<t;e++)n[e]=256*o[2*e]+o[2*e+1];var s=[];return n.forEach(function(o){s.push(r(o))}),i.decompress(s.join(""))},compressToEncodedURIComponent:function(r){return null==r?"":i._compress(r,6,function(r){return n.charAt(r)})},decompressFromEncodedURIComponent:function(r){return null==r?"":""==r?null:(r=r.replace(/ /g,"+"),i._decompress(r.length,32,function(o){return t(n,r.charAt(o))}))},compress:function(o){return i._compress(o,16,function(o){return r(o)})},_compress:function(r,o,n){if(null==r)return"";var e,t,i,s={},u={},a="",p="",c="",l=2,f=3,h=2,d=[],m=0,v=0;for(i=0;i<r.length;i+=1)if(a=r.charAt(i),Object.prototype.hasOwnProperty.call(s,a)||(s[a]=f++,u[a]=!0),p=c+a,Object.prototype.hasOwnProperty.call(s,p))c=p;else{if(Object.prototype.hasOwnProperty.call(u,c)){if(c.charCodeAt(0)<256){for(e=0;e<h;e++)m<<=1,v==o-1?(v=0,d.push(n(m)),m=0):v++;for(t=c.charCodeAt(0),e=0;e<8;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1}else{for(t=1,e=0;e<h;e++)m=m<<1|t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t=0;for(t=c.charCodeAt(0),e=0;e<16;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1}0==--l&&(l=Math.pow(2,h),h++),delete u[c]}else for(t=s[c],e=0;e<h;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1;0==--l&&(l=Math.pow(2,h),h++),s[p]=f++,c=String(a)}if(""!==c){if(Object.prototype.hasOwnProperty.call(u,c)){if(c.charCodeAt(0)<256){for(e=0;e<h;e++)m<<=1,v==o-1?(v=0,d.push(n(m)),m=0):v++;for(t=c.charCodeAt(0),e=0;e<8;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1}else{for(t=1,e=0;e<h;e++)m=m<<1|t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t=0;for(t=c.charCodeAt(0),e=0;e<16;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1}0==--l&&(l=Math.pow(2,h),h++),delete u[c]}else for(t=s[c],e=0;e<h;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1;0==--l&&(l=Math.pow(2,h),h++)}for(t=2,e=0;e<h;e++)m=m<<1|1&t,v==o-1?(v=0,d.push(n(m)),m=0):v++,t>>=1;for(;;){if(m<<=1,v==o-1){d.push(n(m));break}v++}return d.join("")},decompress:function(r){return null==r?"":""==r?null:i._decompress(r.length,32768,function(o){return r.charCodeAt(o)})},_decompress:function(o,n,e){var t,i,s,u,a,p,c,l=[],f=4,h=4,d=3,m="",v=[],g={val:e(0),position:n,index:1};for(t=0;t<3;t+=1)l[t]=t;for(s=0,a=Math.pow(2,2),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;switch(s){case 0:for(s=0,a=Math.pow(2,8),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;c=r(s);break;case 1:for(s=0,a=Math.pow(2,16),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;c=r(s);break;case 2:return""}for(l[3]=c,i=c,v.push(c);;){if(g.index>o)return"";for(s=0,a=Math.pow(2,d),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;switch(c=s){case 0:for(s=0,a=Math.pow(2,8),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;l[h++]=r(s),c=h-1,f--;break;case 1:for(s=0,a=Math.pow(2,16),p=1;p!=a;)u=g.val&g.position,g.position>>=1,0==g.position&&(g.position=n,g.val=e(g.index++)),s|=(u>0?1:0)*p,p<<=1;l[h++]=r(s),c=h-1,f--;break;case 2:return v.join("")}if(0==f&&(f=Math.pow(2,d),d++),l[c])m=l[c];else{if(c!==h)return null;m=i+i.charAt(0)}v.push(m),l[h++]=i+m.charAt(0),i=m,0==--f&&(f=Math.pow(2,d),d++)}}};return i}();
+const HIST_BLOCK = 100, HIST_Z = 'vetoHistory_z', STORE_MAX = 5242880;
+let _histMemo = {}, _histBroken = false;
+window._histFailAt = 0;
+function histBlockKeys() { const k = []; while (localStorage.getItem(HIST_Z + k.length) != null) k.push(HIST_Z + k.length); return k; }
+function histUnpack(key) {
+  const z = localStorage.getItem(key), m = _histMemo[key];
+  if (m && m.z === z) return m.raw;
+  const raw = LZString.decompressFromUTF16(z);
+  if (!raw || raw[0] !== '[') throw new Error('history block ' + key + ' cannot be read');
+  _histMemo[key] = { z, raw };
+  return raw;
+}
+function histGet() {
+  try {
+    const main = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+    const keys = histBlockKeys();
+    if (!Array.isArray(main)) return [];
+    if (keys.length) {
+      const seen = new Set(main.map(e => e && e.id));
+      for (let i = keys.length - 1; i >= 0; i--) JSON.parse(histUnpack(keys[i])).forEach(e => { if (e && e.id != null && seen.has(e.id)) return; seen.add(e && e.id); main.push(e); });
+    }
+    _histBroken = false;
+    return main;
+  } catch (x) {
+    _histBroken = true;                       // nothing may be written over a history that could not be read
+    histWarn('read');
+    throw x;
+  }
+}
+// Throws when the history cannot be saved (and shows a warning), the stored data then stay as they were.
+function histPut(list, pack) {
+  if (_histBroken) { histWarn('read'); throw new Error('history could not be read, nothing was written'); }
+  const old = histBlockKeys(), n = list.length;
+  const write = (blocks) => {
+    const set = [];
+    for (let i = 0; i < blocks; i++) {
+      const key = HIST_Z + i, raw = JSON.stringify(list.slice(n - (i + 1) * HIST_BLOCK, n - i * HIST_BLOCK)), m = _histMemo[key];
+      if (m && m.raw === raw && localStorage.getItem(key) === m.z) continue;
+      const z = LZString.compressToUTF16(raw);
+      if (LZString.decompressFromUTF16(z) !== raw) throw new Error('packing check failed');
+      set.push([key, z, raw]);
+    }
+    set.push([VETO_HIST_KEY, JSON.stringify(list.slice(0, n - blocks * HIST_BLOCK))]);
+    const drop = old.slice(blocks), before = set.map(x => x[0]).concat(drop).map(k => [k, localStorage.getItem(k)]);
+    try {
+      drop.forEach(k => localStorage.removeItem(k));
+      set.forEach(([k, v]) => localStorage.setItem(k, v));
+      set.forEach(([k, v, raw]) => { if (raw) _histMemo[k] = { z: v, raw }; });
+    } catch (x) {
+      before.forEach(([k]) => localStorage.removeItem(k));
+      before.forEach(([k, v]) => { if (v != null) localStorage.setItem(k, v); });
+      throw x;
+    }
+  };
+  const want = n < HIST_BLOCK * 3 ? 0 : Math.floor(n / HIST_BLOCK) - 1;
+  try {
+    try { write(old.length || pack ? want : 0); }
+    catch (x) { if (old.length || pack || !want) throw x; write(want); }     // no room for the plain form: pack it
+    histWarn(null);
+  } catch (x) {
+    window._histFailAt = Date.now();
+    histWarn('full');
+    throw x;
+  }
+}
+function histWipe() {
+  histBlockKeys().forEach(k => localStorage.removeItem(k));
+  [VETO_HIST_KEY, 'vetoHistory_backup_pre_order'].forEach(k => localStorage.removeItem(k));
+  _histMemo = {}; _histBroken = false;
+}
+function storeShare() { let n = 0; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); n += k.length + localStorage.getItem(k).length; } return n / STORE_MAX; }
+// kind: 'full' = the last save failed, 'read' = the history is damaged, null = the last save went through
+function histWarn(kind) {
+  let el = document.getElementById('hist-warn');
+  let share = 0; try { share = storeShare(); } catch (x) {}
+  if (!kind && share < 0.85) { if (el) el.remove(); return; }
+  const en = _lang === 'en', pct = Math.round(share * 100);
+  const txt = kind === 'full' ? (en ? `The last change was NOT saved: the browser storage is full (${pct}%). Download a backup, then delete old matches in History.` : `Poslední změna se NEULOŽILA: úložiště prohlížeče je plné (${pct} %). Stáhni zálohu a pak smaž staré zápasy v Historii.`)
+    : kind === 'read' ? (en ? 'The history could not be read. Nothing is written over it. Do not clear the browser data and restore it from a backup.' : 'Historii se nepodařilo přečíst. Nic se do ní nezapisuje, aby se nepřepsala. Nemaž data prohlížeče a obnov ji ze zálohy.')
+    : (en ? `The browser storage for the history is ${pct}% full. Download a backup and delete old matches in time.` : `Úložiště prohlížeče pro historii je z ${pct} % plné. Stáhni si zálohu a včas smaž staré zápasy.`);
+  if (!el) {
+    if (!document.body) return;
+    el = document.createElement('div'); el.id = 'hist-warn';
+    el.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:9000;background:#2a1216;border:1px solid #ff4757;border-radius:8px;color:#ffd9dc;padding:12px 16px;font-size:13px;line-height:1.5;display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between';
+    document.body.appendChild(el);
+  }
+  el.dataset.kind = kind || 'high';
+  el.innerHTML = `<span style="flex:1;min-width:220px">⚠ ${txt}</span>${kind === 'read' ? '' : `<button onclick="exportHistory()" style="background:#ff4757;color:#fff;border:0;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer">${en ? 'Download backup' : 'Stáhnout zálohu'}</button>`}<button onclick="this.parentNode.remove()" aria-label="${en ? 'Close' : 'Zavřít'}" style="background:transparent;color:#ffd9dc;border:1px solid #ff4757;border-radius:6px;padding:8px 12px;cursor:pointer">✕</button>`;
+}
+// Runs once at start: a long history in the old plain form is downloaded as a backup and then packed.
+function histInit() {
+  if (histBlockKeys().length) return 'packed';
+  const h = histGet();
+  if (h.length < HIST_BLOCK * 3) return 'plain';
+  exportHistory(`cs2_historie_zaloha_pred_zabalenim_${new Date().toISOString().slice(0, 10)}.json`);
+  histPut(h, true);
+  return 'packed now';
+}
 
 // ─────────────────────────────────────────────
 //  PROBABILITY SNAPSHOT  (v4.0 merge - phase 1)
@@ -4768,7 +4880,7 @@ function mcDevig(odds) {
   return { p: inv.map(v => v / sum), margin: sum - 1 };
 }
 function loadHistoryArr() {
-  try { const h = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]'); return Array.isArray(h) ? h : []; } catch (e) { return []; }
+  try { return histGet(); } catch (e) { return []; }
 }
 function deciderBaseRate(history) {
   let k = 0, n = 0;
@@ -4830,7 +4942,7 @@ function parseTipsportPaste() {
   const raw = document.getElementById('tip-raw')?.value || '';
   const el = document.getElementById('tip-preview'), en = _lang === 'en';
   if (!raw.trim()) { if (el) el.innerHTML = ''; return; }
-  const p = parseTipsportText(raw);
+  const p = parseTipsportText(noTags(raw));
   if (!p) { if (el) el.innerHTML = `<span style="color:var(--yellow)">⚠ ${en ? 'Tipsport match page not recognised (expecting the header with time and "lepšie z N máp").' : 'Stránka zápasu z Tipsportu nerozpoznána (čekám hlavičku s časem a "lepšie z N máp").'}</span>`; return; }
   // orientation: T1 = first team of the Map Stats paste (same rule the analysis uses)
   let t1 = null;
@@ -5020,7 +5132,7 @@ function renderMapCountPreview() {
   if (mc.exact) parts.push(`${en ? 'Correct score' : 'Přesné skóre'}: P(${en ? 'map 3' : '3. mapa'}) ${pc(mc.exact.p3)} (${en ? 'margin' : 'marže'} ${pc(mc.exact.margin)})`);
   const lnp = readMapCountInputs()?.lineup;
   if (lnp) {
-    const f = (t) => `${t.name || '?'} 3m ${lineupAvg(t, 'r3m').toFixed(3)}${lineupAvg(t, 'rEv') != null ? ' / event ' + lineupAvg(t, 'rEv').toFixed(3) : ''}`;
+    const f = (t) => `${t.name || '?'} 3m ${lineupAvg(t, 'r3m') != null ? lineupAvg(t, 'r3m').toFixed(3) : '-'}${lineupAvg(t, 'rEv') != null ? ' / event ' + lineupAvg(t, 'rEv').toFixed(3) : ''}`;
     parts.push((en ? 'Lineup: ' : 'Lineup: ') + f(lnp.t1) + ' · ' + f(lnp.t2));
   }
   const tt = readMapCountInputs()?.teamOU;
@@ -5361,10 +5473,11 @@ function riApply() {
     if (!d.applicable) return;
     applyImportedResult(entry, row, cand); done.add(entry.id); applied++;
   });
-  try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(hist)); } catch (err) { console.error('riApply save', err); }
+  let saved = true;
+  try { histPut(hist); } catch (err) { console.error('riApply save', err); saved = false; }
   window._ri = null;
   const out = document.getElementById('ri-out');
-  if (out) out.innerHTML = `<div class="v3-card-detail" style="margin-top:10px;color:var(--green)">${en ? `Saved ${applied} results.` : `Uloženo ${applied} výsledků.`}</div>`;
+  if (out) out.innerHTML = `<div class="v3-card-detail" style="margin-top:10px;color:var(--${saved ? 'green' : 'red'})">${!saved ? (en ? 'The results were NOT saved, the browser storage is full.' : 'Výsledky se NEULOŽILY, úložiště prohlížeče je plné.') : en ? `Saved ${applied} results.` : `Uloženo ${applied} výsledků.`}</div>`;
   ['ri-apply', 'ri-checkall', 'ri-uncheck'].forEach(id => { const b = document.getElementById(id); if (b) b.style.display = 'none'; });
   histRender();
 }
@@ -5391,9 +5504,12 @@ function mulberry32(a) {
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
   };
 }
+const VETO_MC_MIN_MAPS = 3;
 function simulateVetoScenarios(matrix, t1name, t2name, runs = VETO_MC_RUNS, firstSide = null) {
   const maps = Object.keys(matrix || {});
   if (maps.length < 5) return null;
+  // a team without map data never varies in the simulation: the result would be a false certainty (98 % for one scenario)
+  if (['t1', 't2'].some(t => maps.reduce((a, m) => a + ((matrix[m][t] && matrix[m][t].played) || 0), 0) < VETO_MC_MIN_MAPS)) return null;
   const seedStr = t1name + '|' + t2name + '|' + maps.map(m => {
     const a = matrix[m].t1 || {}, b = matrix[m].t2 || {};
     return [m, a.wr, a.conf, a.fp, a.fb, a.played, b.wr, b.conf, b.fp, b.fb, b.played].join(',');
@@ -5467,6 +5583,12 @@ function renderVetoScenarios(entry) {
   const note = (t) => `<div class="vs-note" style="font-size:11px;margin:4px 0 14px">${t}</div>`;
   if (fmt !== 'BO3') { el.innerHTML = note(en ? 'Scenario probabilities are available for BO3. The deterministic simulation is below.' : 'Pravděpodobnosti scénářů jsou dostupné pro BO3. Základní simulace je níže.'); return; }
   const vs = entry.snapshot && entry.snapshot.vetoScenarios;
+  const few = ['t1', 't2'].filter(k => entry.mapConf && Object.values(entry.mapConf).reduce((a, v) => a + ((v && v[k + 'Played']) || 0), 0) < VETO_MC_MIN_MAPS).map(k => entry[k === 't1' ? 'team1' : 'team2']);
+  if (few.length && entry.mapConf && Object.values(entry.mapConf).some(v => v && v.t1Played != null)) {
+    const who = few.map(x => _riEsc(x)).join(', ');
+    el.innerHTML = note(`<span style="color:var(--yellow)">⚠ ${en ? `Scenarios are not calculated: no map data (fewer than ${VETO_MC_MIN_MAPS} maps) for ${who}. The simulation below stands only on the other team's data, do not rely on it.` : `Scénáře se nepočítají: chybí data o mapách (méně než ${VETO_MC_MIN_MAPS} mapy), tým ${who}. Simulace níže stojí jen na datech druhého týmu, nespoléhej na ni.`}</span>`);
+    return;
+  }
   if (!vs || !vs.scenarios || !vs.scenarios.length) { el.innerHTML = note(en ? 'Scenarios are not available for this analysis.' : 'Scénáře nejsou pro tuto analýzu k dispozici.'); return; }
   const t1 = entry.team1 || 'Team A', t2 = entry.team2 || 'Team B';
   const pc = (x) => (x * 100).toFixed(0) + '%';
@@ -5673,7 +5795,7 @@ const PROB_I18N = {
     'form-label': 'Forma - manuální korekce',
     'form-note': 'Posune P(T1) o zadaný počet procentních bodů. Použij pro zohlednění aktuální formy, roster změn nebo momentum, které WR data z posledních 3 měsíců nezachytí.',
     'formula-bo1': 'BO1: P(win) = normalized confidence on the surviving map.',
-    'formula-bo3': 'BO3/BO5: P(win) = P(2:0) on M1+M2 / [P1(2:0)+P2(2:0)]. Decider excluded (~19% accuracy - unreliable signal).',
+    'formula-bo3': 'BO3/BO5: šance na výhru je z hodnocení týmů bo3.gg a z VRS, když jsou k dispozici. Jinak z map: P(2:0) na M1+M2 / [P1(2:0)+P2(2:0)], decider se nepočítá.',
     'lbl-implied': 'Implied P (vig-removed)',
     'lbl-m1-pick': 'M1 (pick)', 'lbl-m1-surv': 'M1 (surviving)', 'lbl-m2-pick': 'M2 (pick)',
     'lbl-decider': 'Decider (3. mapa)',
@@ -5692,7 +5814,7 @@ const PROB_I18N = {
     'form-label': 'Form - manual adjustment',
     'form-note': 'Shifts P(T1) by the given number of percentage points. Use to factor in current form, roster changes, or momentum not captured by 3-month WR data.',
     'formula-bo1': 'BO1: P(win) = normalized confidence on the surviving map.',
-    'formula-bo3': 'BO3/BO5: P(win) = P(2:0) on M1+M2 / [P1(2:0)+P2(2:0)]. Decider excluded (~19% accuracy - unreliable signal).',
+    'formula-bo3': 'BO3/BO5: the win chance comes from the bo3.gg team rating and VRS when available. Otherwise from the maps: P(2:0) on M1+M2 / [P1(2:0)+P2(2:0)], decider excluded.',
     'lbl-implied': 'Implied P (vig-removed)',
     'lbl-m1-pick': 'M1 (pick)', 'lbl-m1-surv': 'M1 (surviving)', 'lbl-m2-pick': 'M2 (pick)',
     'lbl-decider': 'Decider (map 3)',
@@ -6363,6 +6485,9 @@ const anaOdd = (x) => { const v = parseFloat(x); return isFinite(v) && v > 1 && 
 const anaPair = (p) => Array.isArray(p) && anaOdd(p[0]) && anaOdd(p[1]) ? [anaOdd(p[0]), anaOdd(p[1])] : null;
 
 // ── receiving data ──
+// Data from the bookmarks can also come in a link that somebody else prepared: ids are letters and digits, texts have no tags.
+function noTags(x) { return String(x == null ? '' : x).replace(/[<>"`]/g, ''); }
+function anaIdOk(x) { return String(x == null ? '' : x).replace(/[^\w-]/g, '').slice(0, 20); }
 function anaReceiveTip(p) {
   if (Array.isArray(p.m) && !p.m.length && !(p.miss || []).length) {   // nothing on offer: keep the last list, take the tickets
     const n = anaBetStore(p.tk); anaRender();
@@ -6372,8 +6497,8 @@ function anaReceiveTip(p) {
   const clean = [];
   for (const x of p.m || []) {
     if (!x || !x.a || !x.b || !anaPair(x.w)) continue;
-    const m = { id: String(x.id).slice(0, 20), a: String(x.a).slice(0, 60), b: String(x.b).slice(0, 60), t: String(x.t || ''), bo: [1, 3, 5].includes(+x.bo) ? +x.bo : 3,
-      c: String(x.c || '').slice(0, 80), w: anaPair(x.w) };
+    const m = { id: anaIdOk(x.id), a: noTags(x.a).slice(0, 60), b: noTags(x.b).slice(0, 60), t: noTags(x.t || ''), bo: [1, 3, 5].includes(+x.bo) ? +x.bo : 3,
+      c: noTags(x.c || '').slice(0, 80), w: anaPair(x.w) };
     if (x.bet && (x.bet.s || +x.bet.n > 0)) m.bet = { s: !!x.bet.s, n: Math.max(0, Math.min(99, +x.bet.n || 0)) };
     ['m1', 'm2', 'm3', 'm4', 'm5'].forEach(k => { const v = anaPair(x[k]); if (v) m[k] = v; });
     if (Array.isArray(x.tot)) m.tot = x.tot.filter(r => Array.isArray(r) && isFinite(+r[0]) && anaOdd(r[1]) && anaOdd(r[2])).map(r => [+r[0], anaOdd(r[1]), anaOdd(r[2])]);
@@ -6403,7 +6528,7 @@ function anaReceiveHltv(p) {
   let n = 0;
   for (const x of p.m || []) {
     if (!x || x.err || !x.ms || !Array.isArray(x.T)) continue;
-    let q = x.q ? String(x.q) : null, flip = !!x.flip;
+    let q = x.q ? anaIdOk(x.q) : null, flip = !!x.flip;
     if (!q && T) {
       const c = T.m.find(m => ((sharpSame(m.a, x.T[0]) && sharpSame(m.b, x.T[1])) || (sharpSame(m.a, x.T[1]) && sharpSame(m.b, x.T[0])))
         && (!x.unix || !isFinite(Date.parse(m.t)) || Math.abs(Date.parse(m.t) - x.unix) < 6 * 3600e3));
@@ -6413,8 +6538,8 @@ function anaReceiveHltv(p) {
       if (c2) { q = c2.id; flip = sharpSame(c2.a, x.T[1]) || sharpSame(c2.b, x.T[0]); }
     }
     if (!q) continue;
-    H[q] = { hid: String(x.hid || ''), flip, T: x.T.slice(0, 2).map(s => String(s).slice(0, 60)), ms: String(x.ms).slice(0, 20000), h2h: String(x.h2h || '').slice(0, 20000),
-      A: String(x.A || '').slice(0, 8000), odds: String(x.odds || '').slice(0, 4000), unix: +x.unix || null, at: String(p.at || '') };
+    H[q] = { hid: anaIdOk(x.hid || ''), flip, T: x.T.slice(0, 2).map(s => noTags(s).slice(0, 60)), ms: noTags(x.ms).slice(0, 20000), h2h: noTags(x.h2h || '').slice(0, 20000),
+      A: noTags(x.A || '').slice(0, 8000), odds: noTags(x.odds || '').slice(0, 4000), unix: +x.unix || null, at: String(p.at || '') };
     n++;
   }
   anaPut(ANA_HLTV_KEY, H);
@@ -6613,7 +6738,7 @@ async function anaFillResults() {
     try { finalizeActual(e); } catch (x) { console.error('ana finalize', x); }
     n++;
   }
-  if (n) localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h));
+  if (n) { try { histPut(h); } catch (x) { console.error('anaFillResults save', x); return 0; } }
   return n;
 }
 
@@ -6663,8 +6788,6 @@ async function anaAnalyzeOne(m, hl) {
   const r = document.querySelector(`input[name="analyze-format"][value="${fmt}"]`);
   if (r) { r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); }
   let source, flip = false;
-  // the bo3.gg name fields survive clearAll(); stale names would make the bo3.gg enrichment look up the previous match's teams
-  set('bo3-t1', ''); set('bo3-t2', '');
   window._bo3Source = null; window._bo3Enrich = null;
   if (hl && hl.ms) {
     set('veto-raw-data', hl.ms);
@@ -6683,12 +6806,13 @@ async function anaAnalyzeOne(m, hl) {
   set('odds-raw-data', ((hl && hl.odds) ? hl.odds + '\n' : '') + tipPair);
   const d = new Date(m.t);
   if (isFinite(d)) { set('match-date', `${d.getFullYear()}-${_pad2(d.getMonth() + 1)}-${_pad2(d.getDate())}`); set('match-time', `${_pad2(d.getHours())}:${_pad2(d.getMinutes())}`); }
-  const before = new Set(loadHistoryArr().map(e => e.id));
+  const before = new Set(loadHistoryArr().map(e => e.id)), startedAt = Date.now();
   try { runFullAnalysis(false); } catch (e) { return { err: e.message }; }
   for (let k = 0; k < 60; k++) {
     await anaSleep(750);
     const nu = loadHistoryArr().filter(e => !before.has(e.id));
     if (nu.length) return { entryId: nu[nu.length - 1].id, source, flip };
+    if (window._histFailAt >= startedAt) return { err: anaEn() ? 'not saved, the browser storage is full' : 'neuloženo, úložiště prohlížeče je plné' };
   }
   const ge = document.getElementById('global-error');
   return { err: (ge && ge.style.display !== 'none' && ge.innerText.trim()) || (anaEn() ? 'analysis did not finish' : 'analýza nedoběhla') };
@@ -6709,7 +6833,7 @@ async function anaReanalyze(m, hl, oldId) {
   if (O.sharpMarket && flipOld === r.flip) M.sharpMarket = O.sharpMarket;
   M.reanalyzedAt = new Date().toISOString();
   h[i] = M;
-  localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h.filter(e => e.id !== N.id)));
+  try { histPut(h.filter(e => e.id !== N.id)); } catch (x) { console.error('anaReanalyze save', x); return r; }
   return { ...r, entryId: O.id };
 }
 function anaFindEntry(m, hl) {
@@ -6752,7 +6876,7 @@ function anaAttach(entryId, m, flipE, sh, tipAt, host, source) {
     }
     e.sharpMarket = { fixtureId: sh.fixture.id, fetchedAt: new Date().toISOString(), start: sh.fixture.start, flip: fl, tour: sh.fixture.tour, pinnacle: sh.fixture.pinnacle, markets };
   }
-  try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); } catch (x) { console.error('anaAttach save', x); }
+  try { histPut(h); } catch (x) { console.error('anaAttach save', x); }
   return e;
 }
 
@@ -6771,7 +6895,7 @@ function anaStoreMarkets(entryId, m, rep, tipAt, src) {
   if (!Object.keys(odds).length) {            // BO1: only the match winner is listed, keep at least the bet flag
     if (!m.bet || late || JSON.stringify(e.tipsport.bet) === JSON.stringify(m.bet)) return false;
     e.tipsport.bet = m.bet;
-    try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); return true; } catch (x) { console.error('anaStoreMarkets save', x); return false; }
+    try { histPut(h); return true; } catch (x) { console.error('anaStoreMarkets save', x); return false; }
   }
   const r4 = (x) => Math.round(x * 1e4) / 1e4;
   const model = {}, fair = {};
@@ -6785,7 +6909,7 @@ function anaStoreMarkets(entryId, m, rep, tipAt, src) {
   if (mk.fair) mk.fairAt = mk.at; else if (old && old.fair) { mk.fair = old.fair; mk.fairAt = old.fairAt || old.at; }
   if (m.bet) e.tipsport.bet = m.bet;
   e.tipsport.mk = mk;
-  try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); return true; } catch (x) { console.error('anaStoreMarkets save', x); return false; }
+  try { histPut(h); return true; } catch (x) { console.error('anaStoreMarkets save', x); return false; }
 }
 // Saved exact-score prices: BO3 entries with all four scores, and how many of them already have a result.
 const ANA_CS_GOAL = 150;
@@ -6817,6 +6941,9 @@ function anaBo5Dist(q) {
   const r = 1 - q;
   return { '3:0': q ** 3, '3:1': 3 * q ** 3 * r, '3:2': 6 * q ** 3 * r * r, '0:3': r ** 3, '1:3': 3 * r ** 3 * q, '2:3': 6 * r ** 3 * q * q };
 }
+// Chance of team 1 on map 3 when there is no rating for it. s.pDecider is NOT it: that is the chance that map 3 is played.
+// The map model has no own number for the decider, its match probability is the strength of team 1 on the two picks.
+function snapMap3(s) { return s.p1Raw != null ? s.p1Raw : 0.5; }
 function anaCompute(m, e, flipE, sh, source, hl) {
   const en = anaEn();
   const o = (p) => (p == null || !isFinite(p)) ? null : (flipE ? 1 - p : p);
@@ -6843,7 +6970,7 @@ function anaCompute(m, e, flipE, sh, source, hl) {
     let base = null;
     const pv = (x) => x == null ? null : (x.p1 != null ? x.p1 : x.p);
     if (R && (R.ok || /few|players/.test(String(s.probSource))) && Array.isArray(R.maps) && R.maps.length >= 3) base = R.maps.slice(0, 3).map(x => o(pv(x)));
-    else if (Array.isArray(s.maps) && s.maps.length >= 2) base = [o(s.maps[0].p1), o(s.maps[1].p1), o(s.pDecider != null ? s.pDecider : 0.5)];
+    else if (Array.isArray(s.maps) && s.maps.length >= 2) base = [o(s.maps[0].p1), o(s.maps[1].p1), o(snapMap3(s))];
     if (!base || base.some(x => x == null || !isFinite(x))) base = [pA, pA, pA];
     let d = 0;
     if (pA != null) {
@@ -6985,7 +7112,7 @@ function anaTrkStore(entryId, m, rep) {
   const h = loadHistoryArr(), e = h.find(x => x.id === entryId);
   if (!e || !e.tipsport) return false;
   e.tipsport.trk = { at: new Date().toISOString(), ...pick };
-  try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); return true; } catch (x) { console.error('anaTrkStore', x); return false; }
+  try { histPut(h); return true; } catch (x) { console.error('anaTrkStore', x); return false; }
 }
 // Did the selection win? res = { a, b, mw } in the Tipsport order; null = void or unknown.
 function anaTrkSettle(key, res) {
@@ -7026,7 +7153,7 @@ async function anaTrkFill() {
     const last = g[g.length - 1][1], mw = g.map(x => x[1] === last ? ser : oth).join('');   // the series winner takes the last map
     if (mw.split('').filter(c => c === 'a').length === a) { tp.trk.mw = mw; n++; }
   }
-  if (n) { try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); } catch (x) { console.error('anaTrkFill save', x); } }
+  if (n) { try { histPut(h); } catch (x) { console.error('anaTrkFill save', x); } }
   return n;
 }
 function anaTrkStats() {
@@ -7146,7 +7273,7 @@ async function anaCloseAuto() {
       const w = M.winner || Object.values(M)[0];
       t.close = { at: new Date(start).toISOString(), prob: cp, val: cv, pin: w && w.sharp.pinnacle ? 1 : 0, n: w ? w.n : 0, x: X }; ok++;
     }
-    try { localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h)); } catch (q) { console.error('anaCloseAuto save', q); break; }
+    try { histPut(h); } catch (q) { console.error('anaCloseAuto save', q); break; }
   }
   localStorage.removeItem(ANA_CLOSE_LOCK);
   if (box()) box().textContent = '';
@@ -7592,6 +7719,8 @@ async function anaRun() {
     console.error('anaRun', e);
     anaMsg((en ? 'Error: ' : 'Chyba: ') + e.message);
   } finally {
+    ['bo3-t1', 'bo3-t2'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    window._bo3NamesFor = null;
     _anaBusy = false;
     anaRender();
     try { scanQuota(); } catch (e) {}
@@ -7888,11 +8017,12 @@ async function anaExcel() {
       aoa.push([i + 1, ACT[st.action] || st.action, st.map, st.action === 'LEFT' ? '' : st.team, rs ? strip(rs.text) : '']);
     });
     if (e.prediction && e.prediction.map2Alt) aoa.push(['', en ? 'alternative map 2' : 'alternativa 2. mapy', e.prediction.map2Alt]);
-    const mp = (s.maps || []).map(x => [x.name, oA(x.p1)]);
+    const rm = s.bo3Rating && Array.isArray(s.bo3Rating.maps) && s.bo3Rating.maps.length >= 3 ? s.bo3Rating.maps : null;
+    const mp = rm ? rm.slice(0, 2).map(x => [x.map, oA(x.p)]) : (s.maps || []).map(x => [x.name, oA(x.p1)]);
     if (mp.length) {
       aoa.push([], [L.mapProb], [L.map, r.a]);
       mp.forEach(x => aoa.push([x[0], x[1]]));
-      if (s.pDecider != null) aoa.push([(en ? 'decider ' : 'decider ') + ((r.veto && r.veto.dec) || ''), oA(s.pDecider)]);
+      if (s.pDecider != null) aoa.push([(en ? 'decider ' : 'decider ') + ((r.veto && r.veto.dec) || ''), oA(rm ? rm[2].p : snapMap3(s))]);
     }
     const mc = e.mapConf || {};
     if (Object.keys(mc).length) {
@@ -8123,7 +8253,7 @@ async function sharpFetch(id) {
   const box = document.getElementById(`sharp-${id}`);
   const say = (t) => { const m = document.getElementById(`sharp-msg-${id}`); if (m) m.textContent = t; };
   try {
-    const h = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+    const h = histGet();
     const e = h.find(x => x.id === id);
     if (!e) return;
     say(en ? 'Looking up the fixture...' : 'Hledám zápas...');
@@ -8149,7 +8279,7 @@ async function sharpFetch(id) {
       markets[k] = { n: mk.n, p1Median: k === 'maps25' ? mk.p1Median : fl(mk.p1Median), sharp, best1: flip && k !== 'maps25' ? mk.best2 : mk.best1, best2: flip && k !== 'maps25' ? mk.best1 : mk.best2 };
     }
     e.sharpMarket = { fixtureId: f.id, fetchedAt: new Date().toISOString(), start: f.start, flip, tour: f.tour, pinnacle: f.pinnacle, markets };
-    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h));
+    histPut(h);
     if (box) box.innerHTML = sharpBoxHTML(e);
     probRecalc(id);
   } catch (err) { console.error('sharpFetch', err); say((en ? 'Error: ' : 'Chyba: ') + err.message); }
@@ -8173,7 +8303,7 @@ function sharpRender(id, state) {
   const el = document.getElementById(`sharp-body-${id}`);
   if (!el) return;
   let e = state.entry;
-  try { const fresh = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]').find(x => x.id === id); if (fresh) e = fresh; } catch (_) { /* keep state.entry */ }
+  try { const fresh = histGet().find(x => x.id === id); if (fresh) e = fresh; } catch (_) { /* keep state.entry */ }
   const sm = e && e.sharpMarket;
   if (!sm || !sm.markets) { el.innerHTML = ''; return; }
   const en = _lang === 'en';
@@ -8308,11 +8438,11 @@ function onProbInput(id) {
 function probPersistEntry(entry) {
   if (!entry || entry._transient) return;
   try {
-    const h = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+    const h = histGet();
     const i = h.findIndex(e => e.id === entry.id);
     if (i < 0) return;
     h[i].userInputs = entry.userInputs;
-    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h));
+    histPut(h);
   } catch (e) { console.warn('[CS2 Engine] could not persist manual edits:', e); }
 }
 
@@ -8554,7 +8684,7 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
     // render it, but never touch real history.
     if (!persist) { analysis._transient = true; return analysis; }
 
-    const history = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+    const history = histGet();
     const recent = history[0];
     if (recent && recent.match === analysis.match && Date.now() - recent.id < 30000) {
       // Same match re-analysed within 30 s (double click or a quick correction):
@@ -8565,7 +8695,8 @@ function saveAnalysis(team1Name, team2Name, steps, reasons, matrix, note, format
     } else {
       history.unshift(analysis);
     }
-    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(history));
+    // a failed save must not take the analysis off the screen: the panel is shown, only marked as not saved
+    try { histPut(history); } catch (saveErr) { console.error('saveAnalysis store', saveErr); analysis._transient = true; analysis._unsaved = true; return analysis; }
     const histTab = document.getElementById('tab-history');
     if (histTab && histTab.style.display !== 'none') histRender();
     return analysis;
@@ -8637,11 +8768,10 @@ function calcWAS_BO5(prediction, actual) {
     prediction.map4, prediction.decider
   ].filter(Boolean);
 
-  // Reálně odehrané mapy z HLTV
-  const actualSet = [
-    actual.map1, actual.map2, actual.map3,
-    actual.map4, actual.decider
-  ].filter(m => m && m !== 'NONE');
+  // Reálně odehrané mapy. Pátá mapa je u ručně zadaných výsledků v map5, u stažených v decider.
+  const played = (m) => m && m !== 'NONE' ? m : null;
+  const fifth = played(actual.decider) || played(actual.map5);
+  const actualSet = [actual.map1, actual.map2, actual.map3, actual.map4, fifth].filter(played);
 
   if (!actualSet.length) return null;
 
@@ -8651,8 +8781,7 @@ function calcWAS_BO5(prediction, actual) {
 
   // Decider bonus info (M5 / actual.decider)
   const pD = prediction.decider || null;
-  const aD = actual.decider && actual.decider !== 'NONE' ? actual.decider : null;
-  const deciderHit = pD && aD ? pD === aD : null;
+  const deciderHit = pD && fifth ? pD === fifth : null;
 
   return { score, hits, maxHits: actualSet.length, deciderHit, format: 'BO5' };
 }
@@ -9057,7 +9186,7 @@ function clvStats(entries) {
 }
 function clvSave(id) {
   try {
-    const h = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+    const h = histGet();
     const e = h.find(x => x.id === id);
     if (!e) return;
     const g = (k) => clvNum(document.getElementById(`clv-${k}-${id}`)?.value);
@@ -9073,7 +9202,7 @@ function clvSave(id) {
     e.clv = { source: 'tipsport', side,
       taken: { t1: k1, t2: k2, at: takenAt },
       close: (c1 && c2) ? { t1: c1, t2: c2, at: sameClose ? prev.close.at : new Date().toISOString() } : null };
-    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h));
+    histPut(h);
     histRender();
   } catch (err) { console.error('clvSave error:', err); }
 }
@@ -9344,7 +9473,7 @@ function mergeBackupEntries(backups, history) {
     const id = String(e.id), isVeto = ('prediction' in e) || ('snapshot' in e) || ('team1' in e && 'format' in e);
     if (!isVeto) { if (!mById.has(id)) { manual.push(e); mById.add(id); stats.manualAdded++; } else stats.present++; return; }
     const cur = byId.get(id);
-    if (!cur) { history.push(e); byId.set(id, e); stats.added++; return; }
+    if (!cur) { ['team1', 'team2', 'match'].forEach(k => { if (typeof e[k] === 'string') e[k] = noTags(e[k]); }); history.push(e); byId.set(id, e); stats.added++; return; }
     stats.present++;
     if (!cur.actual && e.actual) {
       cur.actual = e.actual; if (e.status) cur.status = e.status; if (e.result) cur.result = e.result;
@@ -9379,10 +9508,10 @@ async function importLegacyReports(fileList) {
   const csvs = reports.filter(r => r._kind === 'vetocsv');
   if (csvs.length) {
     try {
-      const history = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+      const history = histGet();
       const tot = { rows: 0, matched: 0, resultSet: 0, vetoStored: 0, mapsFilled: 0, notFound: 0, nameMismatch: 0, invalid: 0, conflicts: [] };
       csvs.forEach(r => { const x = importVetoCsvRows(r.text, history); Object.keys(tot).forEach(k => { if (k === 'conflicts') tot[k].push(...x[k]); else tot[k] += x[k]; }); });
-      localStorage.setItem(VETO_HIST_KEY, JSON.stringify(history));
+      histPut(history);
       const en = _lang === 'en';
       const bad = (en ? 'not found in history: ' : 'nenalezeno v historii: ') + tot.notFound + (en ? ', team names differ: ' : ', názvy týmů nesedí: ') + tot.nameMismatch + (en ? ', invalid rows: ' : ', neplatné řádky: ') + tot.invalid;
       say(en
@@ -9396,10 +9525,10 @@ async function importLegacyReports(fileList) {
   const backups = reports.filter(r => r._kind === 'backup');
   if (backups.length) {
     try {
-      const history = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+      const history = histGet();
       const st = mergeBackupEntries(backups, history);
       const bf = backfillSnapshotsIn(history), br = backfillResultsIn(history);
-      localStorage.setItem(VETO_HIST_KEY, JSON.stringify(history));
+      histPut(history);
       const en = _lang === 'en';
       say(en
         ? `Backup imported: ${st.added} new record(s) added, ${st.present} already in history (left unchanged), ${st.resultsFilled} result(s) filled into existing records${st.manualAdded ? ', ' + st.manualAdded + ' manual record(s) added' : ''}${st.skipped ? ', ' + st.skipped + ' skipped (invalid)' : ''}. Snapshots completed: ${bf}.`
@@ -9410,10 +9539,10 @@ async function importLegacyReports(fileList) {
     if (!reports.length) { const inp0 = document.getElementById('legacy-file'); if (inp0) inp0.value = ''; return; }
   }
   try {
-    const history = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+    const history = histGet();
     const { stats, legacyOnly } = mergeLegacyReports(reports, history, loadLegacyOnly());
     const bf = backfillSnapshotsIn(history);
-    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(history));
+    histPut(history);
     saveLegacyOnly(legacyOnly);
     window._lastImportStats = { ...stats, snapshotsBackfilled: bf };
     const en = _lang === 'en';
@@ -9450,10 +9579,10 @@ function backfillResultsIn(entries) {
 }
 function backfillResultsStored() {
   try {
-    const h = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || 'null');
+    const h = histGet();
     if (!Array.isArray(h) || !h.length) return 0;
     const n = backfillResultsIn(h);
-    if (n) localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h));
+    if (n) histPut(h);
     return n;
   } catch (e) { console.error('backfillResultsStored', e); return 0; }
 }
@@ -9471,9 +9600,9 @@ function backfillSnapshotsIn(history) {
 function backfillSnapshots() {
   const out = document.getElementById('migrate-status');
   try {
-    const history = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+    const history = histGet();
     const n = backfillSnapshotsIn(history);
-    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(history));
+    histPut(history);
     if (out) out.textContent = _lang === 'en' ? `Frozen snapshots backfilled: ${n}.` : `Dopočítáno snapshotů: ${n}.`;
     histRender();
   } catch (e) { if (out) out.textContent = e.message; }
@@ -9509,7 +9638,7 @@ function legacyStats(entries) {
 
 function updateActual(id, actualWinner, maps) {
   try {
-    const history = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+    const history = histGet();
     const entry   = history.find(e => e.id === id);
     if (!entry) return;
 
@@ -9534,17 +9663,20 @@ function updateActual(id, actualWinner, maps) {
 
     finalizeActual(entry);
 
-    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(history));
+    histPut(history);
     histRender();
   } catch(e) { console.error('updateActual error:', e); }
 }
 
 function vetoHistDelete(id) {
-  try {
-    const history = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]').filter(e => e.id !== id);
-    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(history));
-    histRender();
-  } catch(e) {}
+  const e = loadHistoryArr().find(x => x.id === id); if (!e) return;
+  histConfirmDelete(e, () => {
+    try { histPut(histGet().filter(x => x.id !== id)); histRender(); } catch (err) { console.error('vetoHistDelete', err); }
+  });
+}
+function histConfirmDelete(e, run) {
+  const en = _lang === 'en', name = _riEsc(e.match || '?'), when = _riEsc(e.date || (e.matchStart || '').slice(0, 10) || (typeof e.id === 'number' && e.id > 1e12 ? new Date(e.id).toLocaleDateString(en ? 'en-GB' : 'cs-CZ') : ''));
+  showConfirmDialog((en ? 'Delete this match from the history? This cannot be undone.' : 'Smazat tento zápas z historie? Nejde to vrátit.') + `<br><b style="color:#e8edf7">${name}</b>${when ? ' · ' + when : ''}`, run);
 }
 
 function showTab(tabId, event) {
@@ -9647,13 +9779,12 @@ function histAddEntry() {
 }
 
 function histDelete(id) {
-  const entries = histLoad().filter(e => e.id !== id);
-  histSave(entries);
-  histRender();
+  const e = histLoad().find(x => x.id === id); if (!e) return;
+  histConfirmDelete(e, () => { histSave(histLoad().filter(x => x.id !== id)); histRender(); });
 }
 
-function exportHistory() {
-  const vetoEntries   = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+function exportHistory(fileName) {
+  const vetoEntries   = histGet();
   const manualEntries = histLoad();
   const all = [...vetoEntries, ...manualEntries];
 
@@ -9679,7 +9810,7 @@ function exportHistory() {
 
   const payload = {
     exported:     new Date().toISOString(),
-    version:      'CS2 Trader Dashboard v4.6 - Veto + Probability',
+    version:      'CS2 Trader Dashboard v4.6.1 - Veto + Probability',
     total:        all.length,
     vetoSaved:    vetoEntries.length,
     manualSaved:  manualEntries.length,
@@ -9696,7 +9827,7 @@ function exportHistory() {
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement('a');
     a.href     = url;
-    a.download = `cs2_historie_modelu_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = typeof fileName === 'string' ? fileName : `cs2_historie_modelu_${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -9737,7 +9868,7 @@ async function exportHistoryAsDB() {
   try {
     if (btn) { btn.textContent = '⏳ ' + (_lang === 'en' ? 'Loading SQL engine...' : 'Načítám SQL engine...'); btn.disabled = true; }
 
-    const vetoEntries = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+    const vetoEntries = histGet();
     if (!vetoEntries.length) {
       alert(_lang === 'en' ? 'No auto-saved matches to export.' : 'Žádné auto-uložené zápasy k exportu.');
       return;
@@ -10018,7 +10149,7 @@ function histClearAll() {
       : 'Smazat celou historii? Tato akce je nevratná.',
     () => {
       try { localStorage.removeItem(HIST_KEY); } catch(e) {}
-      try { localStorage.removeItem(VETO_HIST_KEY); } catch(e) {}
+      try { histWipe(); } catch(e) {}
       try { localStorage.removeItem(LEGACY_ONLY_KEY); } catch(e) {}
       histRender();
     }
@@ -10148,7 +10279,7 @@ function buildExpandRow(e, isVeto) {
 function histRender() {
   const tbody = document.getElementById('history-body');
   if (!tbody) return;
-  const vetoEntries   = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+  const vetoEntries   = histGet();
   const manualEntries = histLoad();
   const allResolved = [
     ...vetoEntries.filter(e => e.status !== 'PENDING'),
@@ -10465,7 +10596,7 @@ function toggleFill(id) {
 }
 function openModal(id) {
   window._openModalId = id;
-  const vetoEntries   = JSON.parse(localStorage.getItem(VETO_HIST_KEY) || '[]');
+  const vetoEntries   = histGet();
   const manualEntries = histLoad();
   const entry = vetoEntries.find(e => e.id === id) || manualEntries.find(e => e.id === id);
   if (!entry) return;
@@ -10493,15 +10624,16 @@ function openModal(id) {
   } else {
     seqEl.innerHTML = `<span style="font-family:var(--mono);font-size:11px;color:var(--text3)">${_lang==='en'?'No sequence data':'Sekvence není uložena'}</span>`;
   }
-  const slotNames = [
-    { key: 'map1',    label: _lang==='en'?'Map 1 (Pick)':'Mapa 1 (Pick)'  },
-    { key: 'map2',    label: _lang==='en'?'Map 2 (Pick)':'Mapa 2 (Pick)'  },
+  const mfmt = (entry.format || entry.prediction?.format || 'BO3').toUpperCase(), isB5 = mfmt.startsWith('BO5'), isB1 = mfmt === 'BO1';
+  const slotNames = isB1 ? [{ key: 'decider', label: _lang==='en'?'Map':'Mapa' }] : [
+    ...(isB5 ? [1, 2, 3, 4] : [1, 2]).map(i => ({ key: 'map' + i, label: (_lang==='en'?'Map ':'Mapa ') + i + ' (Pick)' })),
     { key: 'decider', label: _lang==='en'?'Decider':'Decider'        },
   ];
 
   const slotRows = (data, isPred) => {
     return slotNames.map(({ key, label }) => {
-      const val = data?.[key];
+      let val = data?.[key];
+      if (key === 'decider' && (!val || val === 'NONE') && data) val = isB1 ? data.map1 : isB5 ? data.map5 : val;
       const hasVal = val && val !== 'NONE';
       const color = !hasVal ? 'var(--text3)'
         : isPred ? 'var(--accent)' : 'var(--green)';
@@ -10520,12 +10652,11 @@ function openModal(id) {
   const was = _mw?.score ?? null;
   const wasHits = _mw?.hits ?? null;
   const wasDeciderHit = _mw?.deciderHit ?? null;
+  const wasMax = calcWAS(entry.prediction, entry.actual)?.maxHits ?? 2;
   if (was != null) {
     const wasColor  = was >= 80 ? 'var(--green)' : was >= 50 ? 'var(--yellow)' : 'var(--red)';
     const wasBg     = was >= 80 ? 'var(--gdim)'  : was >= 50 ? 'var(--ydim)'  : 'var(--rdim)';
-    const hitsLabel = wasHits === 2 ? (_lang==='en'?'Hit 2/2 ✅':'Hit 2/2 ✅')
-                    : wasHits === 1 ? (_lang==='en'?'Hit 1/2 ⚠':'Hit 1/2 ⚠')
-                    : (_lang==='en'?'Hit 0/2 ❌':'Hit 0/2 ❌');
+    const hitsLabel = `Hit ${wasHits ?? 0}/${wasMax} ${(wasHits ?? 0) >= wasMax ? '✅' : wasHits > 0 ? '⚠' : '❌'}`;
     const decLabel  = wasDeciderHit === true  ? (_lang==='en'?'Decider: ✅ Hit (bonus)':'Decider: ✅ Trefeno (bonus)')
                     : wasDeciderHit === false ? (_lang==='en'?'Decider: ❌ Miss':'Decider: ❌ Netrefeno')
                     : (_lang==='en'?'Decider: - N/A (2:0)':'Decider: - nehrál se (2:0)');
@@ -10536,7 +10667,7 @@ function openModal(id) {
       <div style="font-family:var(--mono);font-size:10px;color:${wasColor};margin-top:8px;font-weight:700">${hitsLabel}</div>
       <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:6px">${decLabel}</div>
       <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:4px">
-        ${_lang==='en'?'Veto Accuracy: M1+M2 picks only · Decider excluded from score':'Veto Accuracy: pouze M1+M2 picky · Decider nezahrnován do skóre'}
+        ${isB1 ? (_lang==='en'?'Veto Accuracy: the one map played':'Veto Accuracy: jediná odehraná mapa') : isB5 ? (_lang==='en'?'Veto Accuracy: share of the maps played that were predicted':'Veto Accuracy: podíl odehraných map, které byly v predikci') : _lang==='en'?'Veto Accuracy: M1+M2 picks only · Decider excluded from score':'Veto Accuracy: pouze M1+M2 picky · Decider nezahrnován do skóre'}
       </div>`;
   } else {
     wasEl.innerHTML = `<span style="font-family:var(--mono);font-size:11px;color:var(--text3)">${_lang==='en'?'Not calculated yet':'Zatím nevypočítáno'}</span>`;
@@ -10928,6 +11059,15 @@ function bo3AutoEnabled() {
   try { return localStorage.getItem('vp_bo3_auto') !== '0'; } catch (e) { return true; }
 }
 function bo3AutoToggle(on) { try { localStorage.setItem('vp_bo3_auto', on ? '1' : '0'); } catch (e) {} }
+// Names typed (or filled in by a scan) for one match are dropped when the next analysis is a different match.
+function bo3NamesGuard(teams) {
+  const a = document.getElementById('bo3-t1'), b = document.getElementById('bo3-t2');
+  if (!a || !b) return;
+  const typed = a.value.trim() + '|' + b.value.trim(), pair = (teams || []).join('|'), was = window._bo3NamesFor;
+  if (typed === '|') { window._bo3NamesFor = null; return; }
+  if (was && was.typed === typed && was.pair !== pair) { a.value = ''; b.value = ''; window._bo3NamesFor = null; return; }
+  window._bo3NamesFor = { typed, pair };
+}
 function bo3EnrichKey(vd) {
   const o1 = (document.getElementById('bo3-t1')?.value || '').trim(), o2 = (document.getElementById('bo3-t2')?.value || '').trim();
   return [vd.teams && vd.teams[0], vd.teams && vd.teams[1], o1, o2, Object.keys(vd.maps || {}).length].join('|');
@@ -11053,12 +11193,10 @@ async function bo3Load(mode) {
   say(lines.join('\n') + '\n' + (en ? 'Source used' : 'Použitý zdroj') + `: ${t1} = ${used.t1}, ${t2} = ${used.t2}. ` + (en ? 'Run the analysis now.' : 'Teď spusť analýzu.'));
 }
 // One-time migration (idempotent, marked by entry.vetoFirst): older predictions assumed team 1 acts first. When the underdog
-// (odds, else ranking) is team 2, the veto order is mirrored: M1 and M2 swap and the step pairs are reordered. A backup of the
-// untouched history is kept under vetoHistory_backup_pre_order.
+// (odds, else ranking) is team 2, the veto order is mirrored: M1 and M2 swap and the step pairs are reordered.
 function migrateVetoOrder() {
-  const raw = localStorage.getItem(VETO_HIST_KEY);
-  if (!raw) return null;
-  const h = JSON.parse(raw);
+  if (!localStorage.getItem(VETO_HIST_KEY)) return null;
+  const h = histGet();
   const st = { total: h.length, swapped: 0, kept: 0, unknown: 0, skipped: 0 };
   let changed = false;
   h.forEach(e => {
@@ -11077,8 +11215,7 @@ function migrateVetoOrder() {
     st.swapped++;
   });
   if (changed) {
-    if (!localStorage.getItem('vetoHistory_backup_pre_order')) localStorage.setItem('vetoHistory_backup_pre_order', raw);
-    localStorage.setItem(VETO_HIST_KEY, JSON.stringify(h));
+    histPut(h);
   }
   return st;
 }
@@ -11092,6 +11229,7 @@ function migrateVetoOrder() {
     showTab('analyze');
   } catch(e) { console.error('init tabs', e); }
   try { window._vetoOrderMigration = migrateVetoOrder(); } catch(e) { console.error('init veto order', e); }
+  try { window._histState = histInit(); } catch(e) { console.error('init history storage', e); }
   try { const cb = document.getElementById('bo3-auto'); if (cb) cb.checked = bo3AutoEnabled(); } catch(e) {}
   try { if (location.protocol !== 'file:' && window.indexedDB) bo3DbStatusRefresh(); } catch(e) {}
   try { backfillResultsStored(); } catch(e) { console.error('init results', e); }
@@ -11109,7 +11247,7 @@ function migrateVetoOrder() {
 </script>
 
 <footer style="position:relative;z-index:1;border-top:1px solid #1e2540;padding:18px 24px;display:flex;align-items:center;justify-content:space-between">
-  <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:2px" data-i18n="footer-version">CS2 TRADER DASHBOARD · v4.6 - Veto + Probability</div>
+  <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:2px" data-i18n="footer-version">CS2 TRADER DASHBOARD · v4.6.1 - Veto + Probability</div>
   <div style="font-family:'Share Tech Mono',monospace;font-size:11px;color:#3d4a6e;letter-spacing:1px" data-i18n="footer-author">Tomáš Palát</div>
 </footer>
 

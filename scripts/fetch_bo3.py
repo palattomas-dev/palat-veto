@@ -11,7 +11,7 @@ data/fetch_log.txt  appended run log (Actions logs are not readable from the ses
 Plain JSON lines sorted by id so git stores daily changes as small deltas. The bo3.gg API is unofficial;
 requests are paced and capped per run.
 """
-import json, os, re, time, urllib.request, urllib.error
+import json, os, re, sys, time, urllib.request, urllib.error
 from datetime import datetime, timedelta, timezone
 
 API = "https://api.bo3.gg/api/v1"
@@ -64,14 +64,27 @@ def compact(m):
     return [m["id"], m.get("start_date"), m.get("team1_id"), m.get("team2_id"), m.get("winner_team_id"), m.get("bo_type"), m.get("tier"),
             t1.get("name"), t2.get("name"), t1.get("rank"), t2.get("rank"), games, m.get("slug")]
 
+def full_run_since(days):
+    """True when the log has a complete download of the whole window from the last days."""
+    if not os.path.exists(LOG): return False
+    now = datetime.now(timezone.utc)
+    for line in open(LOG, encoding="utf-8"):
+        m = re.match(r"(\S+) matches: since (\d{4}-\d\d-\d\d), pages \d+, added \d+, total \d+$", line.strip())
+        if not m: continue
+        at = datetime.fromisoformat(m.group(1))
+        if now - at < timedelta(days=days) and at - datetime.fromisoformat(m.group(2) + "T00:00:00+00:00") > timedelta(days=START_DAYS - 30): return True
+    return False
+
 def fetch_matches(store):
-    old_format = any(len(g) < 6 for r in store.values() for g in (r[11] or []))
-    if store and not old_format:
+    window = (datetime.now(timezone.utc) - timedelta(days=START_DAYS)).strftime("%Y-%m-%d")
+    # rows older than the window cannot be downloaded again, so they must not ask for a full run every time
+    old_format = any(len(g) < 6 for r in store.values() if (r[1] or "")[:10] > window for g in (r[11] or []))
+    if store and not old_format and full_run_since(7):
         last = max(r[1] for r in store.values() if r[1])
         since = (datetime.fromisoformat(last[:10]) - timedelta(days=3)).strftime("%Y-%m-%d")
     else:
-        since = (datetime.now(timezone.utc) - timedelta(days=START_DAYS)).strftime("%Y-%m-%d")
-    off, pages, added = 0, 0, 0
+        since = window       # first run, old rows, or the weekly check for matches that bo3.gg added later
+    off, pages, added, reached = 0, 0, 0, False
     while pages < 400:
         url = (f"{API}/matches?page%5Blimit%5D=100&page%5Boffset%5D={off}&sort=-start_date"
                f"&filter%5Bmatches.status%5D%5Bin%5D=finished&filter%5Bmatches.discipline_id%5D%5Beq%5D=1&with=games,teams")
@@ -82,9 +95,11 @@ def fetch_matches(store):
             if not m.get("start_date"): continue
             if m["id"] not in store: added += 1
             store[m["id"]] = compact(m)
-        if (res[-1].get("start_date") or "")[:10] < since or len(res) < 100: break
+        # only the date ends the download: bo3.gg sometimes sends a page with fewer than 100 matches in the middle
+        if (res[-1].get("start_date") or "")[:10] < since: reached = True; break
         off += 100; time.sleep(0.4)
-    log(f"matches: since {since}, pages {pages}, added {added}, total {len(store)}")
+    log(f"matches: since {since}, pages {pages}, added {added}, total {len(store)}" + ("" if reached else ", INCOMPLETE"))
+    if not reached: raise RuntimeError(f"the match list ended before {since}")
 
 def norm(s): return re.sub(r"[^a-z0-9]", "", (s or "").lower())
 
@@ -127,10 +142,12 @@ def main():
         save(LINEUPS, lineups)
 
 if __name__ == "__main__":
+    code = 0
     try:
         main()
     except Exception as e:
-        log(f"FAILED: {e!r}")
+        log(f"FAILED: {e!r}"); code = 1        # the workflow still commits what was saved and then ends red
     finally:
         with open(LOG, "a", encoding="utf-8") as f:
             f.write("\n".join(logs) + "\n")
+    sys.exit(code)

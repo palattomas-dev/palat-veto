@@ -147,9 +147,11 @@ async function opFetch(key, path, env, ctx, ttl) {
   if (acc.used != null) await opAccSave({ ...acc, used: acc.used + 1 });
   const text = await up.text();
   if (!up.ok) return { ok: false, status: up.status, error: 'upstream ' + up.status };
+  let data;
+  try { data = JSON.parse(text); } catch (e) { return { ok: false, status: 502, error: 'upstream sent no JSON' }; }   // never cached
   const res = new Response(text, { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${ttl}` } });
   ctx.waitUntil(cache.put(cacheKey, res));
-  return { ok: true, data: JSON.parse(text), cached: false };
+  return { ok: true, data, cached: false };
 }
 
 function opPrice(book, mid, oid) {
@@ -224,6 +226,7 @@ async function handleOdds(request, url, env, ctx) {
     try { up = await fetch(`${OP_BASE}/${path}&apiKey=${encodeURIComponent(key)}`, { headers: { 'Accept': 'application/json', 'User-Agent': 'palat-veto personal analytics tool' } }); }
     catch (e) { return json({ error: 'upstream unreachable' }, 502); }
     if (!up.ok) return json({ error: 'upstream ' + up.status }, up.status);
+    if (/html/i.test(up.headers.get('Content-Type') || '')) return json({ error: 'upstream sent no JSON' }, 502);
     const [x1, x2] = up.body.tee();
     ctx.waitUntil(caches.default.put(ck, new Response(x2, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400' } })));
     return new Response(x1, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
