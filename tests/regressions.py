@@ -47,11 +47,20 @@ with sync_playwright() as p:
     # 3. rematch the next day
     r = pg.evaluate('''async()=>{const p=x=>String(x).padStart(2,'0'),loc=t=>{const d=new Date(t);return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`},now=Date.now(),H=3600e3;
       const e=(id,t,o)=>({id,team1:'DENDELE',team2:'M80',match:'x',format:'BO3',status:'PENDING',actual:null,prediction:{format:'BO3',map1:'Cache',map2:'Inferno',decider:'Nuke'},matchStart:loc(t),matchStartHasTime:true,mapConf:{},...o});
-      const row=(id,t,win)=>[id,new Date(t).toISOString(),1,2,win,3,'b','DENDELE','M80',null,null,[['de_ancient','DENDELE',16,13,new Date(t).toISOString(),'M80'],['de_mirage','DENDELE',13,9,new Date(t+H).toISOString(),'M80']]];
+      const row=(id,t,win,mw)=>[id,new Date(t).toISOString(),1,2,win,3,'b','DENDELE','M80',null,null,[['de_ancient',mw||(win===1?'DENDELE':'M80'),16,13,new Date(t).toISOString(),'x'],['de_mirage',mw||(win===1?'DENDELE':'M80'),13,9,new Date(t+H).toISOString(),'x']]];
       const db=await bo3DbOpen(),put=(...R)=>bo3DbTx(db,'m','readwrite',st=>{st.clear();R.forEach(x=>st.put(x,x[0]))}),run=async(E,...R)=>{await put(...R);histPut(E);await anaFillResults();return histGet().map(x=>x.actual?x.actual.winner:'-').join()};
       const day=new Date(now-3*24*H);day.setHours(0,0,0,0);
-      return [await run([e(2,now-2*H),e(1,now-26*H)],row(900,now-26*H,1)),await run([e(2,now-2*H),e(1,now-26*H)],row(900,now-26*H,1),row(901,now-1.5*H,2)),await run([e(1,now-30*H)],row(900,now-10*H,1)),await run([e(1,now-96*H)],row(900,now-60*H,1)),await run([e(1,+day,{matchStart:loc(+day),matchStartHasTime:false})],row(900,+day+20*H,1))]}''')
-    ok('rematch: each match gets its own result, a moved one is filled after 3 days', r == ['-,DENDELE', 'M80,DENDELE', '-', 'DENDELE', 'DENDELE'], r)
+      return [await run([e(2,now-2*H),e(1,now-26*H)],row(900,now-26*H,1)),await run([e(2,now-2*H),e(1,now-26*H)],row(900,now-26*H,1),row(901,now-1.5*H,2)),await run([e(1,now-30*H)],row(900,now-10*H,1)),await run([e(1,now-96*H)],row(900,now-60*H,1)),await run([e(1,+day,{matchStart:loc(+day),matchStartHasTime:false})],row(900,+day+20*H,1)),
+        // the same day: 6 hours apart, and a match that started 5 hours late
+        await run([e(2,now-2*H)],row(900,now-8*H,1)),await run([e(2,now-20*H),e(1,now-26*H)],row(900,now-26*H,1)),await run([e(1,now-20*H)],row(900,now-15*H,1)),await run([e(1,now-30*H)],row(900,now-25*H,1)),
+        // only the day is known: the match of the evening before is another one
+        await run([e(1,+day+2*24*H,{matchStart:loc(+day+2*24*H),matchStartHasTime:false})],row(900,+day+2*24*H-4*H,1)),
+        // the feed names a winner who lost both maps
+        await run([e(1,now-5*H)],row(900,now-5*H,2,'DENDELE'))]}''')
+    ok('rematch: each match gets its own result, a moved one is filled after 3 days', r == ['-,DENDELE', 'M80,DENDELE', '-', 'DENDELE', 'DENDELE', '-', '-,DENDELE', '-', 'DENDELE', '-', '-'], r)
+    r = pg.evaluate('''()=>{const e=(id,s)=>({id,team1:'GamerLegion',team2:'SAW',match:'GamerLegion vs SAW',format:'BO3',actual:null,prediction:{format:'BO3'},matchStart:s,matchStartHasTime:true});
+      const R=(date,s1,s2)=>({date,t1:'GamerLegion',t2:'SAW',s1,s2,fmt:'bo3',event:'x'}),f=(rs,es)=>matchResultsToEntries(rs,es).map(w=>w.cands.length?+riDescribe(w,w.cands[0]).checked:'-').join();
+      return [f([R('2026-12-03',0,2),R('2026-12-03',2,0)],[e(1,'2026-12-03T12:00')]),f([R('2026-12-03',2,0)],[e(1,'2026-12-03T12:00')]),f([R('2026-12-04',0,2),R('2026-12-03',2,0)],[e(1,'2026-12-03T12:00')])]}'''); ok('results import: two matches on one day are left to the user', r == ['0,0', '1', '0,1'], r)
     # 4. exactly 50 % is not a favourite
     r = pg.evaluate('''()=>{const mk=(p,w,i)=>({id:1e12+i,team1:'A',team2:'B',format:'BO3',actual:{winner:w,map1:'Nuke',map2:'Mirage',decider:'NONE'},snapshot:{p1:p,p2:1-p,maps:[]}});const c=calibStats([mk(.5,'A',4),mk(.5,'B',3),mk(.7,'A',2),mk(.3,'A',1)]);return [c.modelFavouriteHits,c.modelFavouriteN,c.modelFavouriteHitRate]}'''); ok('50 % is no favourite', r == [1, 2, .5], r)
     # 5. BO5 with the fifth map predicted

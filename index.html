@@ -5334,6 +5334,10 @@ function matchResultsToEntries(results, entries) {
     row.cands.sort((x, y) => (x.similar - y.similar) || (Math.abs(x.diff) - Math.abs(y.diff)) || (y.e.id - x.e.id));
     row.status = row.cands.length === 0 ? 'none' : (row.cands.length === 1 ? 'one' : 'many');
     return row;
+  }).map((row, i, all) => {
+    // two results fit the same record (the teams met twice): the page has no times, so the user has to choose
+    row.cands.forEach(c => { c.twin = all.some((o, k) => k !== i && o.r.fmt === row.r.fmt && o.cands.some(x => x.e === c.e && (!c.e.matchStart || Math.abs(x.diff) === Math.abs(c.diff)))); });
+    return row;
   });
 }
 // ── TEMP (v4.1): one-off chronological backfill of old results ──────────
@@ -5397,6 +5401,7 @@ function riDescribe(row, cand) {
   let applicable = true, checked = !cand.similar;
   if (cand.ageDays != null) tags.push(`<span class="ri-tag">${en ? 'oldest open record' : 'nejstarší nevyřešený záznam'} · ${en ? 'entered' : 'zadáno'} ${cand.ageDays} ${en ? 'd before' : 'd před zápasem'}</span>`);
   if (cand.diff !== 0 && e.matchStart) { tags.push(`<span class="ri-tag ri-warn">${en ? 'different day' : 'jiný den'} (${cand.diff > 0 ? '+' : ''}${cand.diff})</span>`); checked = false; }
+  if (cand.twin) { tags.push(`<span class="ri-tag ri-warn">${en ? 'the teams met twice, pick the right match' : 'týmy hrály dvakrát, vyber správný zápas'}</span>`); checked = false; }
   if (cand.similar) tags.push(`<span class="ri-tag ri-warn">${en ? 'similar names' : 'podobné názvy'}</span>`);
   const entryFmt = (e.format || e.prediction?.format || 'BO3').toLowerCase().replace('+', '');
   if (entryFmt !== row.r.fmt) { tags.push(`<span class="ri-tag ri-warn">${en ? 'format differs' : 'jiný formát'}: ${entryFmt.toUpperCase()} / ${r.fmt.toUpperCase()}</span>`); checked = false; }
@@ -6721,13 +6726,15 @@ async function anaFillResults() {
     if (!e || !e.prediction || (e.actual && (e.actual.map1 || e.actual.decider))) continue;
     const t = Date.parse(e.matchStart || '');
     if (!isFinite(t) || t > now - 3600e3 || t < now - 21 * 864e5) continue;
-    // The same teams often meet again the next day. With a known start the result is taken within 12 hours; a moved match
-    // (up to 2.5 days) only after 3 days, when the feed has all of them, and never when another entry is closer to it.
-    const off = (r, x) => Math.abs(Date.parse(r[1]) - x), exact = e.matchStartHasTime !== false;
+    // The same teams often meet again, the next day or 3 to 12 hours later (never sooner in 16 299 matches). A match at the stored
+    // time is taken at once, a delayed one (up to 12 h) after a day and a moved one (up to 2.5 days) after 3 days, when the feed
+    // has all of them, and only when no other entry is closer to it. Without a known time the match has to be on the stored day.
+    const off = (r, x) => Math.abs(Date.parse(r[1]) - x), age = now - t;
     const pair = (r, x) => (sharpSame(r[7], x.team1) && sharpSame(r[8], x.team2)) || (sharpSame(r[7], x.team2) && sharpSame(r[8], x.team1));
     const near = rows.filter(r => off(r, t) < 2.5 * 864e5 && pair(r, e)).sort((x, y) => off(x, t) - off(y, t));
-    const r = near.find(r => off(r, t) < (exact ? 12 : 36) * 3600e3)
-      || (now - t > 3 * 864e5 ? near.find(r => !h.some(x => x !== e && x.matchStart && pair(r, x) && off(r, Date.parse(x.matchStart)) < off(r, t))) : null);
+    const lim = age > 3 * 864e5 ? 60 : age > 864e5 && e.matchStartHasTime !== false ? 12 : 0;
+    const r = near.find(r => e.matchStartHasTime !== false ? off(r, t) < 3 * 3600e3 : Date.parse(r[1]) >= t && Date.parse(r[1]) < t + 864e5)
+      || near.find(r => off(r, t) < lim * 3600e3 && !h.some(x => x !== e && x.matchStart && pair(r, x) && off(r, Date.parse(x.matchStart)) < off(r, t)));
     if (!r || (r[4] !== r[2] && r[4] !== r[3])) continue;
     const fmtE = String(e.format || e.prediction.format || 'BO3').toUpperCase();
     const fmt = fmtE.startsWith('BO5') ? 'BO5' : fmtE === 'BO1' ? 'BO1' : 'BO3';
@@ -6736,6 +6743,9 @@ async function anaFillResults() {
     const gs = (r[11] || []).filter(g => g && g[0]).sort((a, b) => String(a[4]).localeCompare(String(b[4])));
     const need = Math.ceil(bo / 2);
     if (gs.length < need || gs.length > bo) continue;
+    // the feed sometimes names a winner who lost the maps (41 of 11 479 matches): such a result is left for the user
+    const [wn, ln] = r[4] === r[2] ? [r[7], r[8]] : [r[8], r[7]];
+    if (gs.filter(g => sharpSame(g[1], ln) && !sharpSame(g[1], wn)).length >= need) continue;
     const maps = gs.map(g => bo3MapName(g[0]));
     const aIsT1 = sharpSame(r[7], e.team1) || sharpSame(r[8], e.team2);
     const winT1 = (r[4] === r[2]) === aIsT1;
