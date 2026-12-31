@@ -11,5 +11,5 @@ python3 tests/data_job.py
 python3 -m http.server 8123 >/dev/null 2>&1 & S=$!
 trap 'kill $S 2>/dev/null' EXIT
 sleep 1
-for t in veto_model match_database closing_prices tickets bookmark_tickets hourly_watch before_start quick_readings small_teams history_storage; do echo "== $t"; python3 tests/$t.py; done
+for t in veto_model match_database closing_prices tickets bookmark_tickets hourly_watch before_start quick_readings small_teams history_storage regressions; do echo "== $t"; python3 tests/$t.py; done
 echo "done: the last line of every block must be an empty error list []"
