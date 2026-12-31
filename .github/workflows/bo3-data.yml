@@ -24,12 +24,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # a failed step does not stop the others and what was downloaded is still committed; the last step then marks the run as failed
       - name: Fetch matches and lineups from bo3.gg
+        id: fetch
+        continue-on-error: true
         run: python scripts/fetch_bo3.py
       - name: Player ratings for small teams
-        run: python scripts/player_ratings.py || echo "player ratings failed"
+        id: ratings
+        continue-on-error: true
+        run: python scripts/player_ratings.py
       - name: Update Valve Regional Standings (vrs.json)
-        run: python scripts/build_vrs.py || echo "vrs update failed"
+        id: vrs
+        continue-on-error: true
+        run: python scripts/build_vrs.py
       - name: Commit vrs.json (deploys the app)
         run: |
           git config user.name "palat-veto-bot"
@@ -37,7 +44,7 @@ jobs:
           git add vrs.json
           if git diff --cached --quiet; then echo "vrs unchanged"; exit 0; fi
           git commit -m "Update Valve Regional Standings"
-          for i in 1 2 3; do git pull --rebase origin main && git push && break; sleep 5; done
+          for i in 1 2 3; do git pull --rebase origin main && git push && exit 0; sleep 5; done; exit 1
       - name: Commit data
         run: |
           git config user.name "palat-veto-bot"
@@ -45,4 +52,9 @@ jobs:
           git add data
           if git diff --cached --quiet; then echo "no changes"; exit 0; fi
           git commit -m "bo3 data update [skip ci]"
-          for i in 1 2 3; do git pull --rebase origin main && git push && break; sleep 5; done
+          for i in 1 2 3; do git pull --rebase origin main && git push && exit 0; sleep 5; done; exit 1
+      - name: Report failures
+        if: steps.fetch.outcome == 'failure' || steps.ratings.outcome == 'failure' || steps.vrs.outcome == 'failure'
+        run: |
+          echo "fetch: ${{ steps.fetch.outcome }}, ratings: ${{ steps.ratings.outcome }}, vrs: ${{ steps.vrs.outcome }}"
+          exit 1
