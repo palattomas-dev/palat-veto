@@ -6726,7 +6726,7 @@ async function anaFillResults() {
     if (!e || !e.prediction || (e.actual && (e.actual.map1 || e.actual.decider))) continue;
     const t = Date.parse(e.matchStart || '');
     if (!isFinite(t) || t > now - 3600e3 || t < now - 21 * 864e5) continue;
-    // The same teams often meet again, the next day or 3 to 12 hours later (never sooner in 16 299 matches). A match at the stored
+    // The same teams often meet again, the next day or 3 to 12 hours later (never sooner in 14 799 matches). A match at the stored
     // time is taken at once, a delayed one (up to 12 h) after a day and a moved one (up to 2.5 days) after 3 days, when the feed
     // has all of them, and only when no other entry is closer to it. Without a known time the match has to be on the stored day.
     const off = (r, x) => Math.abs(Date.parse(r[1]) - x), age = now - t;
